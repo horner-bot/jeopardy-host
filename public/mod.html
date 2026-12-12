@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jeopardy! Moderator</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0a0a2a;color:#fff;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:10px 14px;background:#00003a}
+.code{font-size:2rem;font-weight:900;color:#FFCC00;letter-spacing:.2em}
+a{color:#FFCC00}
+button{font:inherit;border:0;border-radius:8px;padding:10px 14px;font-weight:700;cursor:pointer}
+main{display:grid;grid-template-columns:minmax(0,3fr) minmax(260px,1fr);gap:12px;padding:12px}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+#board{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}
+.cat{background:#060CE9;padding:6px;font-weight:800;font-size:.85rem;text-transform:uppercase;text-align:center;min-height:56px;display:flex;align-items:center;justify-content:center}
+.tile{background:#060CE9;color:#FFCC00;font-weight:900;font-size:1.4rem;padding:14px 0;text-align:center;cursor:pointer;border-radius:4px}
+.tile:hover{outline:3px solid #FFCC00}
+.tile.used{background:#1a1f55;color:#556;cursor:default;outline:none}
+.tile.current{outline:4px solid #00ff88}
+#clue{background:#060CE9;border-radius:10px;padding:14px;margin-top:12px}
+#clue .t{font-size:1.5rem;font-weight:800;text-transform:uppercase}
+#clue .a{color:#9f9;margin-top:8px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.ok{background:#00a651;color:#fff}.bad{background:#c00;color:#fff}.skip{background:#555;color:#fff}.gold{background:#FFCC00;color:#000}
+.panel{background:#11163f;border-radius:10px;padding:12px;margin-bottom:12px}
+.panel h3{margin:0 0 8px;color:#FFCC00}
+.q{padding:6px 8px;border-radius:6px;margin:3px 0;background:#333}
+.q.active{background:#00a651}.q.wrong{background:#7a0000;text-decoration:line-through}.q.correct{background:#FFCC00;color:#000}
+.team{display:flex;align-items:center;gap:6px;margin:4px 0}
+.team .n{flex:1}.team .s{font-weight:900;min-width:70px;text-align:right}
+.team button{padding:4px 8px}
+#qr{background:#fff;padding:8px;border-radius:8px;width:180px;height:180px}
+#err{color:#ff9b9b;min-height:1.2em}
+#nomod{display:none;padding:30px;text-align:center}
+</style></head><body>
+<header>
+  <div><span>GAME CODE</span> <span class="code" id="code"></span></div>
+  <div id="round" style="font-weight:900;color:#FFCC00;font-size:1.3rem"></div>
+  <div class="row" style="margin:0">
+    <a id="tvlink" target="_blank"><button class="gold">Open TV display ↗</button></a>
+    <button id="advance" class="skip">Next round ▶</button>
+  </div>
+</header>
+<div id="nomod"><h2>Moderator access needed</h2><p>This browser has no moderator token for this game. Open the moderator link from the browser that created the game, or paste the token:</p><input id="tok" style="font-size:1.2rem;padding:8px;width:340px"> <button class="gold" id="savetok">Use token</button></div>
+<main id="main">
+  <section>
+    <div id="board"></div>
+    <div id="clue"><div class="m" id="cmeta">No clue in play. Click a value to open it.</div><div class="t" id="ctext"></div><div class="a" id="cans"></div>
+      <div class="row"><button class="ok" id="right">✔ Correct</button><button class="bad" id="wrong">✘ Incorrect</button><button class="skip" id="skip">Skip / close</button>
+      <input id="amt" type="number" placeholder="wager (optional)" style="width:150px;padding:8px;border-radius:8px;border:0"></div>
+      <div id="err"></div>
+    </div>
+  </section>
+  <aside>
+    <div class="panel"><h3>Join</h3><img id="qr" alt="join QR"><div id="joinurl" style="word-break:break-all;margin-top:6px"></div></div>
+    <div class="panel"><h3>Buzz queue</h3><div id="queue">—</div></div>
+    <div class="panel"><h3>Scores</h3><div id="teams">No teams yet</div></div>
+  </aside>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const code=(location.pathname.split("/")[2]||"").toUpperCase();
+if(location.hash.length>1){localStorage.setItem("jeopardy_mod_"+code,decodeURIComponent(location.hash.slice(1)));history.replaceState(null,"",location.pathname);}
+let tok=localStorage.getItem("jeopardy_mod_"+code),st=null;
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const money=v=>(v<0?"-$":"$")+Math.abs(v).toLocaleString();
+$("code").textContent=code;$("tvlink").href="/tv/"+code;$("qr").src="/games/"+code+"/qr.svg";
+$("joinurl").innerHTML='<a href="/join/'+code+'" target="_blank">'+location.origin+'/join/'+code+'</a>';
+$("savetok").onclick=()=>{localStorage.setItem("jeopardy_mod_"+code,$("tok").value.trim());location.reload();};
+async function call(p,b){$("err").textContent="";const r=await fetch("/games/"+code+p,{method:"POST",headers:{"content-type":"application/json","x-moderator-token":tok||""},body:JSON.stringify(b||{})});const j=await r.json();if(!r.ok){$("err").textContent=j.error;throw new Error(j.error);}return j;}
+async function refresh(){const r=await fetch("/games/"+code+"/state",{headers:{"x-moderator-token":tok||""}});if(r.ok){st=await r.json();render();}}
+function connect(){const ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws?game="+code);
+  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==="state")refresh();};ws.onclose=ev=>{if(ev.code!==4404)setTimeout(connect,1000);};}
+function render(){
+  $("round").textContent=st.round_label;
+  const cats=st.board.categories;
+  if(st.round==="final"){const c=cats[0];$("board").innerHTML='<div class="cat" style="grid-column:1/-1;font-size:1.4rem">FINAL: '+esc(c&&c.name)+'</div>'+(c&&!c.clues[0].used&&!c.clues[0].current?'<div class="tile" style="grid-column:1/-1" data-cat="0">Reveal Final Jeopardy clue</div>':'');}
+  else{let h=cats.map(c=>'<div class="cat">'+esc(c.name)+'</div>').join("");
+    for(let r=0;r<5;r++)for(const c of cats){const q=c.clues[r];h+='<div class="tile'+(q.used?" used":"")+(q.current?" current":"")+'" data-cat="'+c.position+'" data-val="'+q.value+'">$'+q.value+'</div>';}
+    $("board").innerHTML=h;}
+  $("board").querySelectorAll(".tile:not(.used):not(.current)").forEach(el=>el.onclick=()=>call("/clue/select",{category:Number(el.dataset.cat),value:el.dataset.val?Number(el.dataset.val):undefined}).catch(()=>{}));
+  const c=st.current_clue;
+  $("cmeta").textContent=c?c.category+(c.value?" · $"+c.value:"")+(st.buzzer.locked?" · LOCKOUT":st.buzzer.open?" · buzzers open":""):(st.last_clue?"Last: "+st.last_clue.category+" $"+st.last_clue.value+" → "+st.last_clue.answer:"No clue in play. Click a value to open it.");
+  $("ctext").textContent=c?c.clue:"";$("cans").textContent=c&&c.answer?"Answer: "+c.answer:"";
+  const q=st.buzz_queue||[];
+  $("queue").innerHTML=q.length?q.map(x=>'<div class="q '+x.status+'">'+x.position+'. '+esc(x.team)+' <small>'+x.status+(x.in_lockout?" · lockout":"")+'</small></div>').join(""):"—";
+  $("teams").innerHTML=st.teams.length?st.teams.map(t=>'<div class="team"><span class="n">'+esc(t.name)+'</span><span class="s">'+money(t.score)+'</span>'+
+    (st.round==="final"&&c?'<button class="ok" data-fj="correct" data-t="'+t.id+'">✔</button><button class="bad" data-fj="incorrect" data-t="'+t.id+'">✘</button>':'')+
+    '<button class="skip" data-d="-100" data-t="'+t.id+'">−100</button><button class="skip" data-d="100" data-t="'+t.id+'">+100</button></div>').join(""):"No teams yet";
+  $("teams").querySelectorAll("button[data-d]").forEach(b=>b.onclick=()=>call("/score",{team:Number(b.dataset.t),delta:Number(b.dataset.d)}).catch(()=>{}));
+  $("teams").querySelectorAll("button[data-fj]").forEach(b=>b.onclick=()=>{const a=prompt("Wager amount?");if(a===null)return;call("/clue/resolve",{result:b.dataset.fj,team:Number(b.dataset.t),amount:Number(a)}).catch(()=>{});});
+}
+const amt=()=>{const v=$("amt").value;$("amt").value="";return v===""?undefined:Number(v);};
+$("right").onclick=()=>call("/clue/resolve",{result:"correct",amount:amt()}).catch(()=>{});
+$("wrong").onclick=()=>call("/clue/resolve",{result:"incorrect",amount:amt()}).catch(()=>{});
+$("skip").onclick=()=>call("/clue/resolve",{result:"skip"}).catch(()=>{});
+$("advance").onclick=()=>{if(confirm("Advance to the next round?"))call("/round/advance").catch(()=>{});};
+(async()=>{
+  if(!tok||!(await fetch("/games/"+code+"/board",{headers:{"x-moderator-token":tok}}).then(r=>r.json())).categories?.[0]?.clues?.[0]?.answer){$("nomod").style.display="block";$("main").style.display="none";}
+  refresh();connect();
+})();
+<\/script></body></html>

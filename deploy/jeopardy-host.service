@@ -1,0 +1,18 @@
+[Unit]
+Description=Jeopardy host game server (REST + WebSocket + MCP)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/jeopardy-host
+Environment=PORT=3000
+Environment=DB_PATH=/var/lib/jeopardy-host/jeopardy.db
+Environment=NODE_ENV=production
+# Container env vars set at creation (e.g. HOST_TOKEN) are written here by the base image
+EnvironmentFile=-/etc/environment
+ExecStart=/usr/bin/env node src/server.js
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

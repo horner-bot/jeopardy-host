@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#060CE9"><title>Jeopardy!</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#060CE9;color:#fff;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.screen{display:none;flex-direction:column;justify-content:center;gap:16px;height:100%;padding:24px;max-width:520px;margin:0 auto}
+h1{margin:0 0 8px;color:#FFCC00;font-size:2.6rem;text-align:center;text-shadow:2px 2px #000;letter-spacing:.04em}
+input{font-size:1.6rem;padding:16px;border-radius:12px;border:0;width:100%}
+#code{text-transform:uppercase;letter-spacing:.3em;text-align:center;font-weight:800}
+.big{font-size:1.7rem;padding:20px;border-radius:12px;border:0;background:#FFCC00;color:#000;font-weight:800}
+.alt{background:transparent;border:3px solid #FFCC00;color:#FFCC00;font-size:1.2rem;padding:14px}
+.or{text-align:center;opacity:.7}
+.err{color:#ffb3b3;text-align:center;min-height:1.4em}
+#buzzwrap{display:none;flex-direction:column;height:100%}
+#bar{padding:10px 14px;display:flex;justify-content:space-between;font-weight:700;background:#000a}
+#buzz{flex:1;margin:12px;border:0;border-radius:28px;font-size:3.4rem;font-weight:900;color:#fff;background:#555;touch-action:manipulation;user-select:none}
+#buzz.open{background:#d10000;box-shadow:0 0 40px #ff3b3b}
+#buzz.mine{background:#00a651}
+#buzz.queued{background:#c78a00}
+#buzz.locked{background:#444}
+#msg{text-align:center;font-size:1.3rem;padding:0 12px 16px;min-height:2.6em}
+#leave{background:none;border:0;color:#fff8;font-size:.9rem;padding-bottom:10px}
+</style></head><body>
+<div id="home" class="screen">
+  <h1>JEOPARDY!</h1>
+  <input id="code" placeholder="GAME CODE" maxlength="8" autocomplete="off" autocapitalize="characters">
+  <input id="name" placeholder="Team name" maxlength="40" autocomplete="off">
+  <button id="join" class="big">JOIN GAME</button>
+  <div id="err" class="err"></div>
+  <div class="or">— or —</div>
+  <button id="start" class="alt">Start a new game (be the moderator)</button>
+</div>
+<div id="buzzwrap">
+  <div id="bar"><span id="tname"></span><span id="tcode"></span><span id="tscore">$0</span></div>
+  <button id="buzz" class="locked">WAIT</button>
+  <div id="msg">Waiting for a clue…</div>
+  <button id="leave">leave this game</button>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const pathCode=(location.pathname.match(/^\/join\/([A-Za-z]+)/)||[])[1];
+let code=(pathCode||new URLSearchParams(location.search).get("code")||"").toUpperCase();
+let me=null, ws, st=null;
+const key=c=>"jeopardy_team_"+c;
+async function api(p,b){const r=await fetch(p,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b||{})});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j;}
+$("code").value=code;
+if(code)$("name").focus();
+$("join").onclick=async()=>{
+  const c=$("code").value.trim().toUpperCase(),n=$("name").value.trim();
+  if(!c){$("err").textContent="Enter the game code";return;} if(!n){$("err").textContent="Enter a team name";return;}
+  try{me=await api("/games/"+c+"/register",{name:n});code=c;localStorage.setItem(key(c),JSON.stringify(me));localStorage.setItem("jeopardy_last",c);history.replaceState(null,"","/join/"+c);show();}
+  catch(e){$("err").textContent=e.message;}
+};
+$("name").onkeydown=e=>{if(e.key==="Enter")$("join").click()};
+$("start").onclick=async()=>{
+  try{const g=await api("/game/create");localStorage.setItem("jeopardy_mod_"+g.code,g.moderator_token);location.href="/mod/"+g.code;}
+  catch(e){$("err").textContent=e.message;}
+};
+$("leave").onclick=()=>{if(confirm("Leave this game on this phone?")){localStorage.removeItem(key(code));location.href="/";}};
+async function show(){
+  if(!me&&code)me=JSON.parse(localStorage.getItem(key(code))||"null");
+  if(me){const r=await fetch("/games/"+code+"/me?token="+encodeURIComponent(me.token));if(!r.ok){localStorage.removeItem(key(code));me=null;}}
+  if(!me){$("home").style.display="flex";$("buzzwrap").style.display="none";return;}
+  $("home").style.display="none";$("buzzwrap").style.display="flex";$("tname").textContent=me.name;$("tcode").textContent=code;connect();
+}
+function connect(){
+  ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws?game="+code);
+  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==="state"){st=m.state;render();}};
+  ws.onclose=ev=>{if(ev.code!==4404)setTimeout(connect,1000);};
+}
+function flash(t){$("msg").textContent=t;}
+function render(){
+  const t=st.teams.find(x=>x.id===me.team_id);if(t)$("tscore").textContent=(t.score<0?"-$":"$")+Math.abs(t.score);
+  const b=$("buzz"),q=st.buzz_queue||[],mine=q.find(x=>x.team_id===me.team_id);
+  if(!st.current_clue){b.className="locked";b.textContent="WAIT";flash(st.round_label+" — waiting for a clue…");return;}
+  if(mine){
+    if(mine.status==="active"){b.className="mine";b.textContent="YOU'RE UP!";flash("Answer now, in the form of a question!");}
+    else if(mine.status==="wrong"){b.className="locked";b.textContent="LOCKED OUT";flash("Wrong answer. You're out for this clue.");}
+    else if(mine.status==="correct"){b.className="mine";b.textContent="CORRECT!";flash("");}
+    else{b.className="queued";b.textContent="#"+mine.position;flash("You're #"+mine.position+" in the buzz queue.");}
+    return;
+  }
+  if(st.buzzer.open){b.className="open";b.textContent="BUZZ!";flash(st.buzzer.locked?"Lockout: buzzes are queued in order":st.current_clue.category+(st.current_clue.value?" for $"+st.current_clue.value:""));}
+  else{b.className="locked";b.textContent="WAIT";flash("Buzzer closed");}
+}
+$("buzz").addEventListener("pointerdown",async e=>{e.preventDefault();if(!me||!st||!st.buzzer.open)return;
+  if(navigator.vibrate)navigator.vibrate(60);
+  try{const r=await api("/games/"+code+"/buzz",{token:me.token});flash(r.position===1?"First in!":"Buzzed: #"+r.position);}catch(err){flash(err.message);}});
+show();
+<\/script></body></html>

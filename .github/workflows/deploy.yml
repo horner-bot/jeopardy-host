@@ -1,0 +1,93 @@
+name: Build and deploy to MIE Opensource cluster
+
+# Builds the image, pushes it to GHCR, then uses Launchpad to (re)create the
+# branch container on os.mieweb.org. main -> https://mieweb-jeopardy-host-main.os.mieweb.org
+#
+# Required repository secrets (Settings > Secrets and variables > Actions):
+#   LAUNCHPAD_API_KEY  - API key from https://manager.os.mieweb.org (API Keys page)
+#   LAUNCHPAD_API_URL  - https://manager.os.mieweb.org
+# The GHCR package ghcr.io/mieweb/jeopardy-host must be PUBLIC (Launchpad pulls anonymously).
+# NOTE: Launchpad recreates the container on each deploy, so SQLite data resets on redeploy.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  build-and-push:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: image
+        run: |
+          IMG=$(echo "${{ env.REGISTRY }}/${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          echo "base=$IMG" >> "$GITHUB_OUTPUT"
+          echo "ref=$IMG:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.image.outputs.ref }}
+            ${{ steps.image.outputs.base }}:latest
+
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check deploy secrets
+        env:
+          K: ${{ secrets.LAUNCHPAD_API_KEY }}
+          U: ${{ secrets.LAUNCHPAD_API_URL }}
+        run: |
+          if [ -z "$K" ] || [ -z "$U" ]; then
+            echo "::error::Set repository secrets LAUNCHPAD_API_KEY and LAUNCHPAD_API_URL (see README > Deploy)."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: mieweb/launchpad@main
+        with:
+          api_key: ${{ secrets.LAUNCHPAD_API_KEY }}
+          api_url: ${{ secrets.LAUNCHPAD_API_URL }}
+          template_name: ${{ needs.build-and-push.outputs.image }}
+      - name: Smoke test deployed container
+        run: |
+          URL="https://mieweb-jeopardy-host-${GITHUB_REF_NAME//[^a-zA-Z0-9-]/-}.os.mieweb.org"
+          URL=$(echo "$URL" | tr '[:upper:]' '[:lower:]')
+          echo "Deployed URL: $URL"
+          for i in $(seq 1 30); do
+            if curl -fsS "$URL/healthz"; then echo; echo "healthy"; exit 0; fi
+            sleep 10
+          done
+          echo "::warning::Container did not answer /healthz within 5 minutes"

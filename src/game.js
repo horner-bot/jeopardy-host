@@ -1,0 +1,325 @@
+import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
+import { seedGame } from "./db.js";
+
+export const ROUNDS = ["jeopardy", "double", "final"];
+export const LOCKOUT_MS = Number(process.env.LOCKOUT_MS || 800);
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ"; // no I/O (look like 1/0)
+const CODE_LEN = Number(process.env.GAME_CODE_LENGTH || 4);
+const HOST_TOKEN = process.env.HOST_TOKEN || "";
+
+export class GameError extends Error {
+  constructor(message, status = 400) { super(message); this.status = status; }
+}
+
+const eq = (a, b) => {
+  const x = Buffer.from(String(a)), y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
+
+// Registry of game rooms. Emits "change" with {code, kind, ...} for per-game WebSocket fan-out.
+export class Games extends EventEmitter {
+  constructor(db) { super(); this.db = db; this.rooms = new Map(); }
+
+  normalize(code) { return String(code ?? "").trim().toUpperCase(); }
+
+  create() {
+    let code;
+    for (let i = 0; i < 200; i++) {
+      const len = i < 100 ? CODE_LEN : CODE_LEN + 1;
+      code = Array.from(crypto.randomBytes(len), b => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
+      if (!this.db.prepare("SELECT 1 FROM games WHERE code=?").get(code)) break;
+    }
+    const moderator_token = crypto.randomBytes(24).toString("base64url");
+    const { lastInsertRowid } = this.db.prepare("INSERT INTO games (code, mod_token, created_at) VALUES (?,?,?)")
+      .run(code, moderator_token, Date.now());
+    seedGame(this.db, Number(lastInsertRowid));
+    const room = this.get(code);
+    this.emit("created", { code });
+    return { code, moderator_token, game_id: room.id };
+  }
+
+  get(code) {
+    const c = this.normalize(code);
+    if (!c) throw new GameError("game code required");
+    let room = this.rooms.get(c);
+    if (room) return room;
+    const g = this.db.prepare("SELECT id, code, mod_token FROM games WHERE code=?").get(c);
+    if (!g) throw new GameError("no game with code " + c, 404);
+    room = new Room(this.db, g.id, g.code, g.mod_token, (evt) => this.emit("change", { code: g.code, ...evt }));
+    this.rooms.set(c, room);
+    return room;
+  }
+
+  list() {
+    return this.db.prepare("SELECT code, created_at, (SELECT COUNT(*) FROM teams WHERE teams.game_id=games.id) AS teams FROM games ORDER BY id DESC").all().map(x => ({ ...x }));
+  }
+}
+
+// One game: board, teams, scores, buzz queue, round state.
+export class Room {
+  constructor(db, id, code, modToken, emit) {
+    this.db = db; this.id = id; this.code = code; this.modToken = modToken; this.emitChange = emit; this.lockTimer = null;
+  }
+
+  // ---------- auth ----------
+  isModerator(token) { return !!token && (eq(token, this.modToken) || (HOST_TOKEN && eq(token, HOST_TOKEN))); }
+  requireModerator(token) { if (!this.isModerator(token)) throw new GameError("moderator token required for game " + this.code, 401); }
+
+  // ---------- meta ----------
+  meta(key) { return this.db.prepare("SELECT value FROM game_meta WHERE game_id=? AND key=?").get(this.id, key)?.value ?? null; }
+  setMeta(key, value) {
+    if (value === null || value === undefined) this.db.prepare("DELETE FROM game_meta WHERE game_id=? AND key=?").run(this.id, key);
+    else this.db.prepare("INSERT OR REPLACE INTO game_meta (game_id, key, value) VALUES (?,?,?)").run(this.id, key, String(value));
+  }
+  get round() { return this.meta("round") || "jeopardy"; }
+  get currentClueId() { const v = this.meta("current_clue_id"); return v ? Number(v) : null; }
+  changed(kind, extra = {}) { this.emitChange({ kind, ...extra }); }
+
+  // ---------- teams ----------
+  registerTeam(name) {
+    name = String(name ?? "").trim().slice(0, 40);
+    if (!name) throw new GameError("team name required");
+    if (this.db.prepare("SELECT 1 FROM teams WHERE game_id=? AND name=?").get(this.id, name))
+      throw new GameError("team name already taken in this game", 409);
+    const token = crypto.randomBytes(18).toString("base64url");
+    const { lastInsertRowid } = this.db
+      .prepare("INSERT INTO teams (game_id, name, token, created_at) VALUES (?,?,?,?)")
+      .run(this.id, name, token, Date.now());
+    const team = { game_code: this.code, team_id: Number(lastInsertRowid), name, token };
+    this.changed("team_registered", { team_id: team.team_id, name });
+    return team;
+  }
+  teams() { return this.db.prepare("SELECT id, name, score FROM teams WHERE game_id=? ORDER BY id").all(this.id).map(t => ({ ...t })); }
+  teamByToken(token) {
+    if (!token) return null;
+    const t = this.db.prepare("SELECT id, name, score FROM teams WHERE game_id=? AND token=?").get(this.id, String(token));
+    return t ? { ...t } : null;
+  }
+  resolveTeam(ref) {
+    if (ref === undefined || ref === null || ref === "") throw new GameError("team required");
+    let t = null;
+    if (/^\d+$/.test(String(ref))) t = this.db.prepare("SELECT id, name, score FROM teams WHERE game_id=? AND id=?").get(this.id, Number(ref));
+    if (!t) t = this.db.prepare("SELECT id, name, score FROM teams WHERE game_id=? AND name=?").get(this.id, String(ref));
+    if (!t) t = this.db.prepare("SELECT id, name, score FROM teams WHERE game_id=? AND token=?").get(this.id, String(ref));
+    if (!t) throw new GameError("team not found in game " + this.code + ": " + ref, 404);
+    return { ...t };
+  }
+
+  // ---------- board ----------
+  board({ round = this.round, answers = false } = {}) {
+    const cats = this.db.prepare("SELECT id, name, position FROM categories WHERE game_id=? AND round=? ORDER BY position").all(this.id, round);
+    const clueStmt = this.db.prepare("SELECT id, value, clue, answer, used FROM clues WHERE category_id=? ORDER BY value");
+    const current = this.currentClueId;
+    return {
+      game_code: this.code, round,
+      categories: cats.map(c => ({
+        id: c.id, name: c.name, position: c.position,
+        clues: clueStmt.all(c.id).map(q => {
+          const o = { id: q.id, value: q.value, used: !!q.used, current: q.id === current };
+          if (answers) { o.clue = q.clue; o.answer = q.answer; }
+          return o;
+        }),
+      })),
+    };
+  }
+  clueRow(id) {
+    const q = this.db.prepare(
+      "SELECT clues.*, categories.name AS category, categories.round AS round FROM clues JOIN categories ON categories.id=clues.category_id WHERE clues.id=? AND categories.game_id=?"
+    ).get(id, this.id);
+    return q ? { ...q } : null;
+  }
+  currentClue({ answers = false } = {}) {
+    const id = this.currentClueId; if (!id) return null;
+    const q = this.clueRow(id); if (!q) return null;
+    const o = { id: q.id, round: q.round, category: q.category, value: q.value, clue: q.clue, status: this.meta("clue_status") || "open" };
+    if (answers) o.answer = q.answer;
+    return o;
+  }
+
+  // category: name (case-insensitive, partial ok), category id, or 0-based column; value: dollar value
+  selectClue({ category, value }) {
+    const round = this.round;
+    if (this.currentClueId && this.meta("clue_status") !== "closed")
+      throw new GameError("a clue is already in play; resolve or skip it first", 409);
+    const cats = this.db.prepare("SELECT id, name, position FROM categories WHERE game_id=? AND round=? ORDER BY position").all(this.id, round);
+    let cat = null;
+    if (round === "final" && (category === undefined || category === null || category === "")) cat = cats[0];
+    if (!cat && category !== undefined && category !== null) {
+      const s = String(category).trim().toLowerCase();
+      cat = cats.find(c => c.name.toLowerCase() === s)
+        || (/^\d+$/.test(s) ? (cats.find(c => c.id === Number(s)) || cats[Number(s)]) : null)
+        || cats.find(c => c.name.toLowerCase().includes(s));
+    }
+    if (!cat) throw new GameError("category not found in round " + round + ": " + category, 404);
+    let q;
+    if (round === "final") q = this.db.prepare("SELECT * FROM clues WHERE category_id=? LIMIT 1").get(cat.id);
+    else {
+      if (value === undefined || value === null || value === "") throw new GameError("value required");
+      q = this.db.prepare("SELECT * FROM clues WHERE category_id=? AND value=?").get(cat.id, Number(value));
+    }
+    if (!q) throw new GameError("no clue for " + cat.name + " $" + value, 404);
+    if (q.used) throw new GameError("that clue has already been played", 409);
+    this.clearLock();
+    this.setMeta("current_clue_id", q.id);
+    this.setMeta("clue_status", "open");
+    this.setMeta("lock_until", null);
+    this.db.prepare("DELETE FROM buzzes WHERE clue_id=?").run(q.id);
+    this.changed("clue_selected", { clue_id: q.id });
+    return this.currentClue();
+  }
+
+  // ---------- buzzing ----------
+  buzzQueue(clueId = this.currentClueId) {
+    if (!clueId) return [];
+    return this.db.prepare(
+      "SELECT buzzes.id, buzzes.team_id, teams.name AS team, buzzes.ts, buzzes.status, buzzes.in_lockout FROM buzzes JOIN teams ON teams.id=buzzes.team_id WHERE buzzes.game_id=? AND clue_id=? ORDER BY ts, buzzes.id"
+    ).all(this.id, clueId).map((b, i) => ({ position: i + 1, id: b.id, team_id: b.team_id, team: b.team, ts: b.ts, at: new Date(b.ts).toISOString(), status: b.status, in_lockout: !!b.in_lockout }));
+  }
+  activeBuzz() { return this.buzzQueue().find(b => b.status === "active") || null; }
+  clearLock() { if (this.lockTimer) { clearTimeout(this.lockTimer); this.lockTimer = null; } }
+
+  buzz({ token, team }) {
+    const t = token ? this.teamByToken(token) : (team !== undefined && team !== null && team !== "" ? this.resolveTeam(team) : null);
+    if (!t) throw new GameError("unknown team token for game " + this.code + " — join first", 401);
+    const ts = Date.now();
+    const clueId = this.currentClueId;
+    if (!clueId || this.meta("clue_status") !== "open") throw new GameError("buzzer closed: no clue is open", 409);
+    const prior = this.db.prepare("SELECT status FROM buzzes WHERE clue_id=? AND team_id=?").get(clueId, t.id);
+    if (prior) throw new GameError(prior.status === "wrong" ? "you already answered this one wrong" : "already buzzed for this clue", 409);
+
+    const lockUntil = Number(this.meta("lock_until") || 0);
+    const hasActive = !!this.db.prepare("SELECT 1 FROM buzzes WHERE clue_id=? AND status='active'").get(clueId);
+    const inLockout = ts < lockUntil;
+    const status = hasActive ? "queued" : "active";
+    this.db.prepare("INSERT INTO buzzes (game_id, clue_id, team_id, ts, status, in_lockout) VALUES (?,?,?,?,?,?)")
+      .run(this.id, clueId, t.id, ts, status, inLockout ? 1 : 0);
+
+    let lockout_until = lockUntil > ts ? lockUntil : null;
+    const isFirst = this.db.prepare("SELECT COUNT(*) AS n FROM buzzes WHERE clue_id=?").get(clueId).n === 1;
+    if (isFirst) {
+      lockout_until = ts + LOCKOUT_MS;
+      this.setMeta("lock_until", lockout_until);
+      this.clearLock();
+      this.lockTimer = setTimeout(() => {
+        this.lockTimer = null;
+        this.setMeta("lock_until", null);
+        this.changed("lockout_reopened", { clue_id: clueId });
+      }, LOCKOUT_MS);
+    }
+    const me = this.buzzQueue(clueId).find(b => b.team_id === t.id);
+    const event = {
+      game_code: this.code, buzz_id: me.id, clue_id: clueId, team_id: t.id, team: t.name, ts, at: new Date(ts).toISOString(),
+      position: me.position, status: me.status, first: isFirst, in_lockout: inLockout, lockout_until,
+    };
+    this.changed("buzz", { buzz: event });
+    return event;
+  }
+
+  // ---------- resolving ----------
+  // result: correct | incorrect | skip. amount overrides clue value (wagers). team targets a team explicitly (Final Jeopardy).
+  resolveClue({ result, amount, team }) {
+    const clueId = this.currentClueId;
+    if (!clueId) throw new GameError("no clue in play", 409);
+    const q = this.clueRow(clueId);
+    if (!["correct", "incorrect", "skip"].includes(result)) throw new GameError("result must be correct, incorrect or skip");
+    if (result === "skip") { const c = this.closeClue(clueId, "skipped"); return { result, clue_closed: true, ...c }; }
+
+    const active = this.activeBuzz();
+    const teamRow = team !== undefined && team !== null && team !== "" ? this.resolveTeam(team) : (active ? { id: active.team_id, name: active.team } : null);
+    if (!teamRow) throw new GameError("nobody has buzzed in; pass team explicitly or skip", 409);
+    const value = amount !== undefined && amount !== null && amount !== "" ? Math.abs(Number(amount)) : q.value;
+    if (!Number.isFinite(value)) throw new GameError("bad amount");
+
+    if (result === "correct") {
+      this.applyScore(teamRow.id, value, "correct", clueId);
+      this.db.prepare("UPDATE buzzes SET status='correct' WHERE clue_id=? AND team_id=?").run(clueId, teamRow.id);
+      if (q.round === "final") {
+        this.changed("resolved", { result, team_id: teamRow.id });
+        return { result, team_id: teamRow.id, team: teamRow.name, delta: value, clue_closed: false, next: null };
+      }
+      const closed = this.closeClue(clueId, "answered", false);
+      this.changed("resolved", { result, team_id: teamRow.id });
+      return { result, team_id: teamRow.id, team: teamRow.name, delta: value, clue_closed: true, next: null, ...closed };
+    }
+
+    this.applyScore(teamRow.id, -value, "incorrect", clueId);
+    if (this.db.prepare("SELECT 1 FROM buzzes WHERE clue_id=? AND team_id=?").get(clueId, teamRow.id))
+      this.db.prepare("UPDATE buzzes SET status='wrong' WHERE clue_id=? AND team_id=?").run(clueId, teamRow.id);
+    else this.db.prepare("INSERT INTO buzzes (game_id, clue_id, team_id, ts, status) VALUES (?,?,?,?, 'wrong')").run(this.id, clueId, teamRow.id, Date.now());
+    let next = null;
+    if (!this.activeBuzz()) {
+      const n = this.db.prepare("SELECT id FROM buzzes WHERE clue_id=? AND status='queued' ORDER BY ts, id LIMIT 1").get(clueId);
+      if (n) { this.db.prepare("UPDATE buzzes SET status='active' WHERE id=?").run(n.id); next = this.activeBuzz(); }
+    }
+    this.changed("resolved", { result, team_id: teamRow.id, next });
+    return { result, team_id: teamRow.id, team: teamRow.name, delta: -value, clue_closed: false, next, queue: this.buzzQueue(clueId) };
+  }
+
+  closeClue(clueId = this.currentClueId, reason = "closed", emit = true) {
+    if (!clueId) throw new GameError("no clue in play", 409);
+    this.clearLock();
+    this.db.prepare("UPDATE clues SET used=1 WHERE id=?").run(clueId);
+    this.setMeta("clue_status", "closed");
+    this.setMeta("last_clue_id", clueId);
+    this.setMeta("current_clue_id", null);
+    this.setMeta("lock_until", null);
+    const q = this.clueRow(clueId);
+    if (emit) this.changed("clue_closed", { clue_id: clueId, reason });
+    return { closed_clue: { id: q.id, category: q.category, value: q.value, clue: q.clue, answer: q.answer }, reason };
+  }
+
+  // ---------- scoring ----------
+  applyScore(teamId, delta, reason, clueId = null) {
+    this.db.prepare("UPDATE teams SET score=score+? WHERE id=? AND game_id=?").run(delta, teamId, this.id);
+    this.db.prepare("INSERT INTO score_events (game_id, team_id, delta, reason, clue_id, ts) VALUES (?,?,?,?,?,?)").run(this.id, teamId, delta, reason, clueId, Date.now());
+  }
+  score({ team, delta }) {
+    const t = this.resolveTeam(team);
+    const d = Number(delta);
+    if (!Number.isInteger(d)) throw new GameError("delta must be an integer");
+    this.applyScore(t.id, d, "manual");
+    this.changed("score", { team_id: t.id, delta: d });
+    return this.resolveTeam(t.id);
+  }
+
+  // ---------- rounds ----------
+  advanceRound() {
+    const i = ROUNDS.indexOf(this.round);
+    if (i >= ROUNDS.length - 1) throw new GameError("already in Final Jeopardy", 409);
+    if (this.currentClueId) this.closeClue(this.currentClueId, "round_advanced", false);
+    this.setMeta("clue_status", null);
+    this.setMeta("last_clue_id", null);
+    this.setMeta("round", ROUNDS[i + 1]);
+    this.changed("round_advanced", { round: ROUNDS[i + 1] });
+    return { game_code: this.code, round: ROUNDS[i + 1] };
+  }
+
+  reseed({ wipeTeams = false } = {}) {
+    this.clearLock();
+    seedGame(this.db, this.id, { wipeTeams });
+    this.changed("reseeded");
+    return { game_code: this.code, ok: true };
+  }
+
+  // ---------- snapshot ----------
+  state({ answers = false } = {}) {
+    const lockUntil = Number(this.meta("lock_until") || 0);
+    const now = Date.now();
+    const lastId = this.meta("last_clue_id");
+    const last = lastId && !this.currentClueId ? this.clueRow(Number(lastId)) : null;
+    return {
+      game_code: this.code,
+      round: this.round,
+      round_label: { jeopardy: "Jeopardy!", double: "Double Jeopardy!", final: "Final Jeopardy!" }[this.round],
+      board: this.board({ answers }),
+      current_clue: this.currentClue({ answers }),
+      buzzer: { open: !!this.currentClueId && this.meta("clue_status") === "open", locked: lockUntil > now, lockout_until: lockUntil > now ? lockUntil : null, lockout_ms: LOCKOUT_MS },
+      buzz_queue: this.buzzQueue(),
+      active_team: this.activeBuzz(),
+      teams: this.teams(),
+      last_clue: last ? { category: last.category, value: last.value, clue: last.clue, answer: last.answer } : null,
+      server_time: now,
+    };
+  }
+}

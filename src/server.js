@@ -1,0 +1,117 @@
+import express from "express";
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { WebSocketServer } from "ws";
+import QRCode from "qrcode";
+import { openDb } from "./db.js";
+import { Games, GameError } from "./game.js";
+import { mcpHandler, TOOL_NAMES } from "./mcp.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUB = path.join(__dirname, "..", "public");
+const PORT = Number(process.env.PORT || 3000);
+const HOST_TOKEN = process.env.HOST_TOKEN || "";      // optional: gates /mcp and acts as a moderator key for every game
+const PUBLIC_URL = (process.env.PUBLIC_URL || "").replace(/\/$/, "");
+
+const db = openDb();
+const games = new Games(db);
+
+const app = express();
+app.set("trust proxy", true);
+app.use(express.json({ limit: "100kb" }));
+
+const baseUrl = (req) => PUBLIC_URL || (req.protocol + "://" + req.get("host"));
+const bearer = (req) => (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
+const modToken = (req) => req.get("x-moderator-token") || req.body?.moderator_token || req.query.moderator_token || bearer(req) || "";
+
+const h = (fn) => async (req, res) => {
+  try { res.json(await fn(req, res)); }
+  catch (e) { res.status(e instanceof GameError ? e.status : 500).json({ error: e.message }); if (!(e instanceof GameError)) console.error(e); }
+};
+const room = (req) => games.get(req.params.code);
+const modRoom = (req) => { const r = room(req); r.requireModerator(modToken(req)); return r; };
+
+app.get("/healthz", (req, res) => res.json({ ok: true }));
+
+// ---- games ----
+const create = h((req) => {
+  const g = games.create(); const b = baseUrl(req);
+  return { ...g, urls: { join: b + "/join/" + g.code, tv: b + "/tv/" + g.code, moderator: b + "/mod/" + g.code, mcp: b + "/mcp" } };
+});
+app.post("/game/create", create);
+app.post("/games", create);
+app.get("/games/:code", h((req) => { const r = room(req); return { game_code: r.code, round: r.round, teams: r.teams().length }; }));
+
+// ---- team / public ----
+app.post("/games/:code/register", h((req) => room(req).registerTeam(req.body?.name ?? req.body?.team)));
+app.post("/games/:code/join", h((req) => room(req).registerTeam(req.body?.name ?? req.body?.team)));
+app.get("/games/:code/board", h((req) => { const r = room(req); return r.board({ round: req.query.round || undefined, answers: r.isModerator(modToken(req)) }); }));
+app.post("/games/:code/buzz", h((req) => room(req).buzz({ token: req.body?.token || bearer(req) })));
+app.get("/games/:code/buzz/queue", h((req) => { const r = room(req); return { game_code: r.code, clue_id: r.currentClueId, queue: r.buzzQueue() }; }));
+app.get("/games/:code/state", h((req) => { const r = room(req); return r.state({ answers: r.isModerator(modToken(req)) }); }));
+app.get("/games/:code/me", h((req) => { const t = room(req).teamByToken(req.query.token || bearer(req)); if (!t) throw new GameError("unknown token", 404); return t; }));
+app.get("/games/:code/qr.svg", async (req, res) => {
+  try {
+    const r = room(req);
+    const svg = await QRCode.toString(baseUrl(req) + "/join/" + r.code, { type: "svg", margin: 1, color: { dark: "#000000", light: "#ffffff" } });
+    res.type("image/svg+xml").set("Cache-Control", "public, max-age=3600").send(svg);
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+// ---- moderator (requires the game's moderator token: Authorization: Bearer <token>, x-moderator-token, or body.moderator_token) ----
+app.post("/games/:code/score", h((req) => modRoom(req).score({ team: req.body?.team ?? req.body?.team_id, delta: req.body?.delta })));
+app.post("/games/:code/clue/select", h((req) => { const r = modRoom(req); r.selectClue({ category: req.body?.category, value: req.body?.value }); return r.currentClue({ answers: true }); }));
+app.post("/games/:code/clue/resolve", h((req) => {
+  const b = req.body || {};
+  const result = b.result ?? (b.correct === true ? "correct" : b.correct === false ? "incorrect" : undefined);
+  return modRoom(req).resolveClue({ result, amount: b.amount, team: b.team ?? b.team_id });
+}));
+app.post("/games/:code/round/advance", h((req) => modRoom(req).advanceRound()));
+app.post("/games/:code/reseed", h((req) => modRoom(req).reseed({ wipeTeams: !!req.body?.wipe_teams })));
+
+// ---- MCP (Streamable HTTP, stateless) ----
+const mcpAuth = (req, res, next) => (!HOST_TOKEN || bearer(req) === HOST_TOKEN) ? next() : res.status(401).json({ jsonrpc: "2.0", error: { code: -32001, message: "Unauthorized" }, id: null });
+app.post("/mcp", mcpAuth, (req, res) => mcpHandler(games, { publicUrl: baseUrl(req) })(req, res));
+app.all("/mcp", (req, res) => res.status(405).set("Allow", "POST").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed (stateless server: POST only)" }, id: null }));
+
+// ---- pages ----
+const page = (f) => (req, res) => res.sendFile(path.join(PUB, f));
+app.get("/join/:code", page("index.html"));
+app.get(["/tv", "/tv/:code"], page("tv.html"));
+app.get("/mod/:code", page("mod.html"));
+app.use(express.static(PUB));
+
+const srv = http.createServer(app);
+
+// ---- WebSocket /ws?game=CODE : per-game {type:"state"} + {type:"event"} pushes ----
+const wss = new WebSocketServer({ server: srv, path: "/ws" });
+const send = (ws, msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); };
+wss.on("connection", (ws, req) => {
+  const code = new URL(req.url, "http://x").searchParams.get("game");
+  let r;
+  try { r = games.get(code); } catch (e) { send(ws, { type: "error", error: e.message }); return ws.close(4404, "unknown game"); }
+  ws.gameCode = r.code;
+  send(ws, { type: "state", state: r.state() });
+  ws.on("message", (raw) => {
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    if (m?.type === "buzz") {
+      try { send(ws, { type: "buzz_result", ok: true, buzz: r.buzz({ token: m.token }) }); }
+      catch (e) { send(ws, { type: "buzz_result", ok: false, error: e.message }); }
+    } else if (m?.type === "ping") send(ws, { type: "pong", t: Date.now() });
+  });
+});
+games.on("change", (evt) => {
+  let st = null;
+  for (const ws of wss.clients) {
+    if (ws.gameCode !== evt.code) continue;
+    st ??= games.get(evt.code).state();
+    send(ws, { type: "event", event: evt }); send(ws, { type: "state", state: st });
+  }
+});
+setInterval(() => { for (const ws of wss.clients) if (ws.readyState === 1) ws.ping(); }, 25000).unref();
+
+srv.listen(PORT, () => {
+  console.log("jeopardy-host listening on :" + PORT + (HOST_TOKEN ? " (/mcp requires HOST_TOKEN)" : ""));
+  console.log("MCP tools:", TOOL_NAMES.join(", "));
+});
