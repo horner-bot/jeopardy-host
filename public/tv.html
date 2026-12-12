@@ -18,7 +18,7 @@ html,body{margin:0;height:100%;background:#000;color:#fff;font-family:"Swiss 911
 .tile{color:#FFCC00;font-weight:900;font-size:6vh;text-shadow:.3vh .3vh #000}
 .tile.used{color:transparent;text-shadow:none;background:#030870}
 .tile.current{outline:.6vh solid #FFCC00}
-#clue{position:absolute;inset:6vh 0 22vh 0;background:#060CE9;display:none;flex-direction:column;align-items:center;justify-content:center;padding:4vh 8vw;text-align:center;z-index:5}
+#clue{position:fixed;inset:0;z-index:5;background:#060CE9;display:none;flex-direction:column;align-items:center;justify-content:center;padding:4vh 8vw;text-align:center;z-index:5}
 #clue .meta{color:#FFCC00;font-size:3.4vh;font-weight:800;margin-bottom:3vh}
 #clue .text{font-size:7vh;font-weight:800;text-transform:uppercase;text-shadow:.4vh .4vh #000;line-height:1.2}
 #clue .ans{margin-top:3vh;font-size:3.4vh;color:#9f9}
@@ -79,7 +79,7 @@ function render(){
   $("tk").innerHTML=q.length?q.map(x=>'<span class="b '+x.status+'">'+x.position+". "+esc(x.team)+'</span>').join(" "):(st.current_clue?(st.buzzer.open?" buzzers open…":""):" —");
   $("status").textContent=st.current_clue?(st.buzzer.locked?"LOCKOUT":st.buzzer.open?"BUZZERS OPEN":"CLOSED"):(st.teams.length+" teams");
   const up=st.active_team&&st.active_team.team_id;
-  $("scores").innerHTML=st.teams.map(t=>'<div class="team'+(t.id===up?" up":"")+'"><div class="n">'+esc(t.name)+'</div><div class="s'+(t.score<0?" neg":"")+'">'+money(t.score)+'</div></div>').join("")||'<div style="padding:1vh;font-size:2.4vh">Scan in at '+esc(location.origin)+'/ to register your team</div>';
+  $("scores").innerHTML=st.teams.map(t=>'<div class="team'+(t.id===up?" up":"")+'"><div class="n">'+esc(t.name)+'</div><div class="s'+(t.score<0?" neg":"")+'">'+money(t.score)+'</div></div>').join("")||'<div style="padding:1vh;font-size:2.4vh">Join at '+esc(location.host)+'/join/'+code+' (code '+code+')</div>';
 }
 if(code)connect();
 </script></body></html>
