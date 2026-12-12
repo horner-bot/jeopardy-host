@@ -310,15 +310,42 @@ export class Room {
     this.setMeta("clue_status", null);
     this.setMeta("last_clue_id", null);
     this.setMeta("round", ROUNDS[i + 1]);
-    if (ROUNDS[i + 1] === "final") this.fjInit();
+    if (ROUNDS[i + 1] === "final") this.fjInit({ keepEntries: true });
     this.changed("round_advanced", { round: ROUNDS[i + 1] });
     return { game_code: this.code, round: ROUNDS[i + 1] };
   }
 
 
+  // Go back one round (final -> double -> jeopardy). Scores and used flags untouched;
+  // an open clue is closed without scoring. Leaving Final keeps FJ wagers/answers but resets the FJ phase.
+  backRound() {
+    const i = ROUNDS.indexOf(this.round);
+    if (i <= 0) throw new GameError("already in the first round", 409);
+    if (this.currentClueId) this.closeClue(this.currentClueId, "round_back", false);
+    this.setMeta("clue_status", null);
+    this.setMeta("last_clue_id", null);
+    if (this.round === "final") {
+      for (const k of ["fj_deadline", "fj_order", "fj_idx", "fj_step", "fj_answers"]) this.setMeta(k, null);
+      this.setMeta("fj_phase", "fj_category");
+    }
+    this.setMeta("round", ROUNDS[i - 1]);
+    this.changed("round_back", { round: ROUNDS[i - 1] });
+    return { game_code: this.code, round: ROUNDS[i - 1] };
+  }
+
+  // Mark a played/skipped clue unused again. No score change.
+  unuseClue(clueId) {
+    const q = this.clueRow(Number(clueId));
+    if (!q) throw new GameError("clue not found in game " + this.code, 404);
+    if (q.id === this.currentClueId) throw new GameError("clue is in play", 409);
+    this.db.prepare("UPDATE clues SET used=0 WHERE id=?").run(q.id);
+    this.changed("clue_reopened", { clue_id: q.id });
+    return { game_code: this.code, clue_id: q.id, used: false, category: q.category, value: q.value };
+  }
+
   // ---------- Final Jeopardy ----------
-  fjInit() {
-    this.db.prepare("DELETE FROM fj_entries WHERE game_id=?").run(this.id);
+  fjInit({ keepEntries = false } = {}) {
+    if (!keepEntries) this.db.prepare("DELETE FROM fj_entries WHERE game_id=?").run(this.id);
     for (const k of ["fj_deadline", "fj_order", "fj_idx", "fj_step", "fj_answers"]) this.setMeta(k, null);
     this.setMeta("fj_phase", "fj_category");
   }

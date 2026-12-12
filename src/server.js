@@ -100,6 +100,8 @@ app.post("/games/:code/clue/resolve", h((req) => {
   return modRoom(req).resolveClue({ result, amount: b.amount, team: b.team ?? b.team_id });
 }));
 app.post("/games/:code/round/advance", h((req) => modRoom(req).advanceRound()));
+app.post("/games/:code/round/back", h((req) => modRoom(req).backRound()));
+app.post("/games/:code/clues/:id/unuse", h((req) => modRoom(req).unuseClue(req.params.id)));
 // ---- Final Jeopardy ----
 app.get("/games/:code/fj/me", h((req) => {
   const r = room(req); const t = r.teamByToken(req.query.token || bearer(req));

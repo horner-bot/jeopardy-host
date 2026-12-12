@@ -9,7 +9,7 @@ const wrap = (fn) => async (args) => {
   catch (e) { return { isError: true, content: [{ type: "text", text: "Error: " + e.message }] }; }
 };
 
-export const TOOL_NAMES = ["create_game", "get_board", "select_clue", "buzz", "resolve_clue", "score", "advance_round", "get_state", "register_team", "set_buzzer", "submit_wager", "submit_answer", "fj_show_clue", "fj_timer", "fj_close", "fj_reveal_next", "fj_judge"];
+export const TOOL_NAMES = ["create_game", "get_board", "select_clue", "buzz", "resolve_clue", "score", "advance_round", "get_state", "register_team", "set_buzzer", "submit_wager", "submit_answer", "fj_show_clue", "fj_timer", "fj_close", "fj_reveal_next", "fj_judge", "round_back", "reopen_clue"];
 
 // MCP tools wrap the same Games/Room methods the REST layer uses.
 export function buildMcpServer(games, { publicUrl } = {}) {
@@ -110,6 +110,16 @@ export function buildMcpServer(games, { publicUrl } = {}) {
     description: "Moderator: open or close the buzzer for the clue in play without resolving it.",
     inputSchema: { game_code, open: z.boolean() },
   }, wrap(({ game_code, open }) => mod(game_code).setBuzzer({ open })));
+
+  server.registerTool("round_back", {
+    description: "Moderator: go back one round (final -> double -> jeopardy). Scores and used flags are untouched; an open clue is closed without scoring. Leaving Final keeps FJ wagers/answers but resets the FJ phase.",
+    inputSchema: { game_code },
+  }, wrap(({ game_code }) => mod(game_code).backRound()));
+
+  server.registerTool("reopen_clue", {
+    description: "Moderator: mark a played or skipped clue unused again so it can be selected. No score change.",
+    inputSchema: { game_code, clue_id: z.number().int() },
+  }, wrap(({ game_code, clue_id }) => mod(game_code).unuseClue(clue_id)));
 
   return server;
 }

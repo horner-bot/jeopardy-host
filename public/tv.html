@@ -3,7 +3,10 @@
 <title>Jeopardy! — TV</title>
 <style>
 html,body{margin:0;height:100%;background:#000;color:#fff;font-family:"Swiss 911","Helvetica Neue",Arial,sans-serif;overflow:hidden}
-#app{display:grid;grid-template-rows:auto 1fr auto auto;height:100vh}
+html,body{height:100vh;height:100dvh}
+#app{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
+#app>*{flex:0 0 auto}
+#board{flex:1 1 auto;min-height:0;overflow:hidden}
 #top{display:flex;justify-content:space-between;align-items:center;padding:.6vh 1.2vw;background:#00003a}
 #round{color:#FFCC00;font-size:3.2vh;font-weight:900;letter-spacing:.1em;text-shadow:2px 2px #000}
 #status{font-size:2.2vh;color:#ccd}
@@ -18,9 +21,11 @@ html,body{margin:0;height:100%;background:#000;color:#fff;font-family:"Swiss 911
 .tile{color:#FFCC00;font-weight:900;font-size:6vh;text-shadow:.3vh .3vh #000}
 .tile.used{color:transparent;text-shadow:none;background:#030870}
 .tile.current{outline:.6vh solid #FFCC00}
-#clue{position:fixed;inset:0 0 15vh 0;z-index:5;background:#060CE9;display:none;flex-direction:column;align-items:center;justify-content:center;padding:4vh 8vw;text-align:center;z-index:5}
+/* clue sits in normal flow in the board row (same slot as #board) */
+#clue{flex:1 1 auto;min-height:0;overflow:hidden;background:#060CE9;display:none;flex-direction:column;align-items:center;justify-content:center;padding:3vh 6vw;text-align:center}
+#clue .text{max-width:100%;overflow-wrap:anywhere}
 #clue .meta{color:#FFCC00;font-size:3.4vh;font-weight:800;margin-bottom:3vh}
-#clue .text{font-size:7vh;font-weight:800;text-transform:uppercase;text-shadow:.4vh .4vh #000;line-height:1.2}
+#clue .text{font-size:clamp(18px,7vh,84px);font-weight:800;text-transform:uppercase;text-shadow:.4vh .4vh #000;line-height:1.2}
 #clue .ans{margin-top:3vh;font-size:3.4vh;color:#9f9}
 #ticker{display:flex;gap:1vw;align-items:center;padding:.8vh 1.2vw;background:#111;min-height:5vh;font-size:2.6vh;overflow:hidden}
 #ticker .b{padding:.4vh 1vw;border-radius:.6vh;background:#333}
@@ -57,18 +62,18 @@ html,body{margin:0;height:100%;background:#000;color:#fff;font-family:"Swiss 911
  #joininfo{font-size:1.8vh}#joininfo b{font-size:2.4vh}
  #clue .text{font-size:5.5vh}
 }
-.clueimg{display:block;object-fit:contain;margin:1vh auto;max-width:92%;max-height:62vh;border-radius:8px;background:#0003}
+.clueimg{display:block;object-fit:contain;margin:1vh auto;max-width:92%;max-height:100%;min-height:0;flex:0 1 auto;border-radius:8px;background:#0003}
 #fjtv .clueimg{max-height:68vh}
 </style></head><body>
 <div id="app">
   <div id="top"><div id="round">JEOPARDY!</div><div id="gtitle" style="display:none;color:#FFCC00;font-size:2.8vh;font-weight:800;max-width:40vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div><div id="joininfo">JOIN: <span id="jurl"></span> · CODE <b id="jcode"></b></div><div id="status">connecting…</div><button id="mute" aria-label="mute sounds">🔔</button><img id="qr" alt=""></div>
   <div id="board"></div>
+  <div id="clue"><div class="meta"></div><img class="clueimg" id="clueimg" alt="" style="display:none"><div class="text"></div><div class="ans"></div></div>
   <div id="ticker"><b>BUZZ ORDER:</b><span id="tk"></span></div>
   <div id="scores"></div>
 </div>
 <div id="snd">🔊 Click to enable sound</div>
 <div id="fjtv"></div>
-<div id="clue"><div class="meta"></div><img class="clueimg" id="clueimg" alt="" style="display:none"><div class="text"></div><div class="ans"></div></div>
 <div id="pick"><div style="font-size:5vh;color:#FFCC00;font-weight:900">JEOPARDY! TV</div><input id="pc" placeholder="CODE" maxlength="8"><button onclick="location.href='/tv/'+document.getElementById('pc').value.trim().toUpperCase()">SHOW BOARD</button></div>
 <script src="/sounds.js"></script>
 <script>
@@ -153,13 +158,14 @@ function render(){
   } else {
     b.style.gridTemplateRows="";
     const cats=st.board.categories;let h=cats.map(c=>'<div class="cat">'+esc(c.name)+'</div>').join("");
-    for(let r=0;r<5;r++)for(const c of cats){const q=c.clues[r];h+='<div class="tile'+(q&&q.used?" used":"")+(q&&q.current?" current":"")+'" data-cat="'+c.position+'" data-val="'+(q?q.value:"")+'">'+(q?"$"+q.value:"")+'</div>';}
+    for(let r=0;r<5;r++)for(const c of cats){const q=c.clues[r];h+='<div class="tile'+(q&&q.used?" used":"")+(q&&q.current?" current":"")+'" data-cat="'+c.position+'" data-val="'+(q?q.value:"")+'" data-id="'+(q?q.id:"")+'">'+(q?"$"+q.value:"")+'</div>';}
     b.innerHTML=h;
     if(EMBED) b.querySelectorAll('.tile:not(.used):not(.current)').forEach(el=>{el.style.cursor='pointer';el.onclick=()=>parent.postMessage({type:'mod-select',category:Number(el.dataset.cat),value:Number(el.dataset.val)},location.origin);});
+    if(EMBED) b.querySelectorAll('.tile.used').forEach(el=>{el.style.cursor='pointer';el.onclick=()=>parent.postMessage({type:'mod-reopen',id:Number(el.dataset.id)},location.origin);});
   }
   const cl=$("clue");
-  if(st.current_clue){cl.style.display="flex";cl.querySelector(".meta").textContent=st.current_clue.category+(st.round==="final"?"":" — $"+st.current_clue.value);cl.querySelector(".text").textContent=st.current_clue.clue;setImg(st.current_clue.image);cl.querySelector(".ans").textContent="";}
-  else cl.style.display="none"; // no post-close hold: back to the board as soon as a clue is resolved or skipped
+  if(st.current_clue){cl.style.display="flex";$("board").style.display="none";cl.querySelector(".meta").textContent=st.current_clue.category+(st.round==="final"?"":" — $"+st.current_clue.value);cl.querySelector(".text").textContent=st.current_clue.clue;setImg(st.current_clue.image);cl.querySelector(".ans").textContent="";}
+  else { cl.style.display="none"; $("board").style.display=""; } // no post-close hold: back to the board as soon as a clue is resolved or skipped
   const q=st.buzz_queue||[];
   $("tk").innerHTML=q.length?q.map(x=>'<span class="b '+x.status+'">'+x.position+". "+esc(x.team)+'</span>').join(" "):(st.current_clue?(st.buzzer.open?" buzzers open…":""):" —");
   $("status").textContent=st.current_clue?(st.buzzer.locked?"LOCKOUT":st.buzzer.open?"BUZZERS OPEN":"CLOSED"):(st.teams.length+" teams");

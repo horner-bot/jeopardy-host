@@ -52,7 +52,7 @@ main>*{min-width:0}
 #focusbar{display:none}
 body.combined #tvpane,body.focus #tvpane{display:block}
 body.combined main{grid-template-columns:minmax(0,1.6fr) minmax(340px,1fr)}
-body.combined #tvpane{grid-column:1;grid-row:1;height:calc(100vh - 90px);position:sticky;top:8px;border:2px solid #FFCC00;border-radius:10px}
+body.combined #tvpane{grid-column:1;grid-row:1;height:calc(100vh - 110px);height:calc(100dvh - 110px);position:sticky;top:8px;border:2px solid #FFCC00;border-radius:10px}
 body.combined main>section{grid-column:2;grid-row:1}
 body.combined main>aside{grid-column:2;grid-row:2}
 body.combined #board .tile{font-size:1.1rem;padding:9px 0}
@@ -98,6 +98,28 @@ body.focus.drawer-open #drawer{display:block}
 }
 .clueimg{display:block;object-fit:contain;margin:1vh auto;max-width:92%;max-height:40vh;border-radius:8px;background:#0003}
 body.focus #clueimg{max-height:70px;margin:0}
+
+/* board-focus as a normal-flow flex column: toolbar, TV (board/clue/buzz order/scores), control bar */
+body.focus{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
+body.focus #focusbar{position:static;flex:0 0 auto;justify-content:flex-end;flex-wrap:wrap}
+body.focus main{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;padding:0}
+body.focus #tvpane{position:static;flex:1 1 auto;min-height:0;overflow:hidden}
+body.focus main>section{position:static;flex:0 0 auto;min-height:0;max-height:40dvh}
+@media(max-width:700px){
+ body.focus #focusbar{left:auto;right:auto;top:auto}
+ body.focus #tvpane{inset:auto}
+ body.focus #drawer{top:0}
+}
+
+/* combined (wide): normal-flow flex column so the embedded TV fits exactly under the header */
+@media(min-width:1001px){
+ body.combined{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
+ body.combined header{flex:0 0 auto}
+ body.combined main{flex:1 1 auto;min-height:0;overflow:hidden;align-items:stretch}
+ body.combined #tvpane{height:auto;min-height:0;position:static}
+ body.combined main>section,body.combined main>aside{min-height:0;overflow:auto}
+ body.combined main{grid-template-rows:minmax(0,auto) minmax(0,1fr)}
+}
 </style></head><body>
 <header>
   <div><span>GAME CODE</span> <span class="code" id="code"></span></div>
@@ -105,12 +127,13 @@ body.focus #clueimg{max-height:70px;margin:0}
   <div id="gtitle" style="display:none;font-weight:800;font-size:1.2rem;overflow-wrap:anywhere"></div>
   <div class="row" style="margin:0">
     <a id="tvlink" target="_blank"><button class="gold">Open TV display ↗</button></a>
+    <button id="back" class="skip" style="display:none">◀ Back</button>
     <button id="advance" class="skip">Next round ▶</button>
     <button id="mute" aria-label="mute sounds">🔔</button>
     <span id="modes" role="group" aria-label="view mode"><button data-mode="controls">Controls</button><button data-mode="combined">Combined</button><button data-mode="focus">Board focus</button></span>
   </div>
 </header>
-<div id="focusbar"><span id="modes2"></span><button id="drawerbtn" class="skip">☰ Panels</button><button id="fb-reveal" class="skip">Tap to reveal answer</button><button id="fb-mute" class="skip">🔔</button></div>
+<div id="focusbar"><span id="modes2"></span><button id="drawerbtn" class="skip">☰ Panels</button><button id="fb-back" class="skip" style="display:none">◀ Back</button><button id="fb-advance" class="skip">Next ▶</button><button id="fb-reveal" class="skip">Tap to reveal answer</button><button id="fb-mute" class="skip">🔔</button></div>
 <div id="drawer"></div>
 <main id="main">
   <div id="tvpane"><iframe id="tvframe" title="TV board" src="about:blank"></iframe></div>
@@ -228,14 +251,15 @@ applyMode();
 function render(){
   syncAnswerKey();
   renderFJM();
-  $("round").textContent=st.round_label;
+  $("round").textContent=st.round_label; updateRoundButtons();
   $("gtitle").textContent=st.name||""; $("gtitle").style.display=st.name?"":"none"; if(st.name) document.title=st.name+" — Moderator";
   const cats=st.board.categories;
   if(st.round==="final"){const c=cats[0];$("board").innerHTML='<div class="cat" style="grid-column:1/-1;font-size:1.4rem">FINAL: '+esc(c&&c.name)+'</div>'+(c&&!c.clues[0].used&&!c.clues[0].current?'<div class="tile" style="grid-column:1/-1" data-cat="0">Reveal Final Jeopardy clue</div>':'');}
   else{let h=cats.map(c=>'<div class="cat">'+esc(c.name)+'</div>').join("");
-    for(let r=0;r<5;r++)for(const c of cats){const q=c.clues[r];h+='<div class="tile'+(q.used?" used":"")+(q.current?" current":"")+'" data-cat="'+c.position+'" data-val="'+q.value+'">$'+q.value+'</div>';}
+    for(let r=0;r<5;r++)for(const c of cats){const q=c.clues[r];h+='<div class="tile'+(q.used?" used":"")+(q.current?" current":"")+'" data-cat="'+c.position+'" data-val="'+q.value+'" data-id="'+q.id+'">$'+q.value+'</div>';}
     $("board").innerHTML=h;}
   $("board").querySelectorAll(".tile:not(.used):not(.current)").forEach(el=>el.onclick=()=>call("/clue/select",{category:Number(el.dataset.cat),value:el.dataset.val?Number(el.dataset.val):undefined}).catch(()=>{}));
+  $("board").querySelectorAll(".tile.used").forEach(el=>{el.style.cursor="pointer";el.onclick=()=>reopenClue(Number(el.dataset.id));});
   const c=st.current_clue;
   $("cmeta").textContent=c?c.category+(c.value?" · $"+c.value:"")+(st.buzzer.locked?" · LOCKOUT":st.buzzer.open?" · buzzers open":""):(st.last_clue?"Last: "+st.last_clue.category+" $"+st.last_clue.value+" closed":"No clue in play. Click a value to open it.");
   $("ctext").textContent=c?c.clue:""; { const im=$("clueimg"), src=c?c.image:null; if(src){ if(im.getAttribute("src")!==src) im.setAttribute("src",src); im.style.display="block"; } else { im.style.display="none"; im.removeAttribute("src"); } }const ansText=c?c.answer:(st.last_clue&&!c?st.last_clue.answer:null);
@@ -257,10 +281,35 @@ const amt=()=>{const v=$("amt").value;$("amt").value="";return v===""?undefined:
 $("right").onclick=()=>call("/clue/resolve",{result:"correct",amount:amt()}).catch(()=>{});
 $("wrong").onclick=()=>call("/clue/resolve",{result:"incorrect",amount:amt()}).catch(()=>{});
 $("skip").onclick=()=>call("/clue/resolve",{result:"skip"}).catch(()=>{});
-window.addEventListener("message",e=>{ if(e.origin!==location.origin||!e.data||e.data.type!=="mod-select") return;
+window.addEventListener("message",e=>{ if(e.origin===location.origin&&e.data&&e.data.type==="mod-reopen"){ reopenClue(Number(e.data.id)); return; } if(e.origin!==location.origin||!e.data||e.data.type!=="mod-select") return;
   call("/clue/select",{category:e.data.category,value:e.data.value}).then(()=>refresh()).catch(()=>{}); });
 $("buzzer").onclick=()=>call("/buzzer",{open:!(st&&st.current_clue&&st.buzzer.open)}).then(()=>refresh()).catch(()=>{});
-$("advance").onclick=()=>{if(confirm("Advance to the next round?"))call("/round/advance").catch(()=>{});};
+function reopenClue(id){ if(!confirm("Reopen this clue? (scores won't change)")) return; call("/clues/"+id+"/unuse").then(()=>refresh()).catch(()=>{}); }
+function unplayedCount(){ if(!st||!st.board) return 0; return st.board.categories.reduce((n,c)=>n+c.clues.filter(q=>!q.used&&!q.current).length,0); }
+function doAdvance(){
+  if(!st||st.round==="final") return;
+  const next=st.round==="jeopardy"?"Double Jeopardy":"Final Jeopardy";
+  const left=unplayedCount();
+  if(confirm("Advance to "+next+"? "+left+" clue"+(left===1?"":"s")+" still unplayed in this round."+(st.current_clue?" The open clue will be closed without scoring.":""))) call("/round/advance").then(()=>refresh()).catch(()=>{});
+}
+function doBack(){
+  if(!st||st.round==="jeopardy") return;
+  const prev=st.round==="final"?"Double Jeopardy":"Jeopardy";
+  if(confirm("Go back to "+prev+"? Scores and played clues stay as they are."+(st.current_clue?" The open clue will be closed without scoring.":""))) call("/round/back").then(()=>refresh()).catch(()=>{});
+}
+$("advance").onclick=doAdvance; $("fb-advance").onclick=doAdvance;
+$("back").onclick=doBack; $("fb-back").onclick=doBack;
+function updateRoundButtons(){
+  if(!st) return;
+  const adv=st.round==="jeopardy"?"Advance to Double Jeopardy ▶":st.round==="double"?"Advance to Final Jeopardy ▶":"";
+  $("advance").style.display=adv?"":"none"; $("advance").textContent=adv;
+  $("fb-advance").style.display=adv?"":"none"; $("fb-advance").textContent=st.round==="jeopardy"?"▶ Double":"▶ Final";
+  $("fb-advance").title=adv;
+  const bk=st.round==="double"?"◀ Back to Jeopardy":st.round==="final"?"◀ Back to Double Jeopardy":"";
+  $("back").style.display=bk?"":"none"; $("back").textContent=bk;
+  $("fb-back").style.display=bk?"":"none"; $("fb-back").textContent=st.round==="final"?"◀ Double":"◀ Jeopardy";
+  $("fb-back").title=bk;
+}
 (async()=>{
   refresh();connect();
 })();
