@@ -72,6 +72,12 @@ document.addEventListener("load",function(e){var i=e.target;if(i&&i.tagName==="I
     <div class="pastnote">Real clues, real Daily Doubles. Opens the moderator screen for a new room.</div>
   </div>
 </div>
+<div id="removed" class="screen" style="display:none;text-align:center">
+  <h1>JEOPARDY!</h1>
+  <div style="font-size:1.6rem;font-weight:800">You were removed from the game</div>
+  <div style="opacity:.8">The moderator took your team out. You can rejoin with the same or a new name.</div>
+  <button id="rejoin" class="big">Rejoin</button>
+</div>
 <div id="fx"></div>
 <label id="haplbl" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label>
 <div id="fj">
@@ -176,7 +182,7 @@ $("mute").onclick=()=>{muted=!muted;localStorage.setItem("jeopardy_muted",muted?
 renderMute();
 // Compare previous and new state; fire each alert once per transition.
 function alerts(prev,st){
-  if(!prev||!me) return;
+  if(!prev||!me||!st) return;
   const mineOf=s=>(s.buzz_queue||[]).find(x=>x.team_id===me.team_id);
   const pm=mineOf(prev), nm=mineOf(st);
   const clue=st.current_clue&&st.current_clue.id, pclue=prev.current_clue&&prev.current_clue.id;
@@ -190,7 +196,14 @@ function alerts(prev,st){
 }
 window.__alerts={state:()=>actx?actx.state:"none",fx:()=>({kind:$("fx").dataset.kind||null,count:Number($("fx").dataset.count||0)})};
 
+let removedName=null;
+function showRemoved(){
+  $("home").style.display="none";$("buzzwrap").style.display="none";$("fj").style.display="none";
+  $("removed").style.display="flex";
+}
+$("rejoin").onclick=()=>{ $("removed").style.display="none"; if(removedName)$("name").value=removedName; $("code").value=code; $("err").textContent=""; show(); $("name").focus(); };
 async function show(){
+  $("removed").style.display="none";
   if(!me&&code)me=JSON.parse(localStorage.getItem(key(code))||"null");
   if(me){const r=await fetch("/games/"+code+"/me?token="+encodeURIComponent(me.token));if(!r.ok){localStorage.removeItem(key(code));me=null;}}
   if(!me){$("home").style.display="flex";$("buzzwrap").style.display="none";$("fj").style.display="none";return;}
@@ -198,7 +211,10 @@ async function show(){
 }
 function connect(){
   ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws?game="+code);
-  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==="state"){const p=st;st=m.state;alerts(p,st);render();}};
+  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==="state"){const p=st;st=m.state;
+    // our team is gone (moderator removed it, or reset with "clear teams") -> "removed" screen with a rejoin button (no reload needed)
+    if(me&&Array.isArray(st.teams)&&!st.teams.some(t=>t.team_id===me.team_id||t.id===me.team_id)){removedName=me.name;localStorage.removeItem(key(code));me=null;try{ws.close();}catch(x){}showRemoved();return;}
+    alerts(p,st);render();}};
   ws.onclose=ev=>{if(ev.code!==4404)setTimeout(connect,1000);};
 }
 function flash(t){$("msg").textContent=t;}
@@ -266,6 +282,7 @@ const preCode=(location.pathname.split("/")[2]||"").toUpperCase();
 if(preCode) fetch("/games/"+preCode+"/state").then(r=>r.ok?r.json():null).then(s=>s&&showTitle(s.name)).catch(()=>{});
 function showFjImg(src){const im=$('fjimg'); if(!im) return; if(src){ if(im.getAttribute('src')!==src) im.setAttribute('src',src); im.style.display='block'; } else { im.style.display='none'; im.removeAttribute('src'); }}
 function render(){
+  if(!me||!st) return; // team removed / left: nothing to render on the buzzer screen
   showTitle(st.name);
   if(st.fj){
     $("home").style.display="none"; $("buzzwrap").style.display="none"; $("fj").style.display="flex";

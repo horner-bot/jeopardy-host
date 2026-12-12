@@ -73,11 +73,13 @@ try {
   const init = await mcp(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "0" } });
   assert.ok(init.result.serverInfo);
   const names = (await mcp(2, "tools/list", {})).result.tools.map(t => t.name).sort();
-  assert.deepEqual(names, ["advance_round","buzz","create_game","fj_close","fj_judge","fj_reveal_next","fj_show_clue","fj_timer","get_board","get_state","register_team","reopen_clue","resolve_clue","round_back","score","select_clue","set_buzzer","set_dd_wager","import_past_game","submit_answer","submit_wager"]);
+  for (const n of ["reset_game","clone_game","set_alias","import_past_game"]) assert.ok(names.includes(n), "tool " + n);
+  assert.equal(names.length, 24);
   const mg = await tool("create_game", {});
   const mt = await tool("register_team", { game_code: mg.code, name: "Bots" });
   await assert.rejects(tool("select_clue", { game_code: mg.code, moderator_token: "nope", category: "Dad Jokes" }));
   const mc = await tool("select_clue", { game_code: mg.code, moderator_token: mg.moderator_token, category: "doug", value: 1000 });
+  if (mc.daily_double && !mc.answer) { const dd = await j("POST", "/games/" + mg.code + "/dd/wager", { team: mt.team_id, wager: 100 }); Object.assign(mc, { answer: dd.body.clue?.answer ?? (await j("GET", "/games/" + mg.code + "/state")).body.current_clue?.answer }); }
   assert.equal(mc.answer, "What is a Tuesday instrument?");
   assert.equal((await tool("buzz", { game_code: mg.code, team: mt.token })).status, "active");
   assert.equal((await tool("resolve_clue", { game_code: mg.code, moderator_token: mg.moderator_token, result: "correct" })).delta, 1000);

@@ -10,7 +10,7 @@ const wrap = (fn) => async (args) => {
   catch (e) { return { isError: true, content: [{ type: "text", text: "Error: " + e.message }] }; }
 };
 
-export const TOOL_NAMES = ["create_game", "get_board", "select_clue", "buzz", "resolve_clue", "score", "advance_round", "get_state", "register_team", "set_buzzer", "submit_wager", "submit_answer", "fj_show_clue", "fj_timer", "fj_close", "fj_reveal_next", "fj_judge", "round_back", "reopen_clue", "set_dd_wager", "import_past_game"];
+export const TOOL_NAMES = ["create_game", "get_board", "select_clue", "buzz", "resolve_clue", "score", "advance_round", "get_state", "register_team", "set_buzzer", "submit_wager", "submit_answer", "fj_show_clue", "fj_timer", "fj_close", "fj_reveal_next", "fj_judge", "round_back", "reopen_clue", "set_dd_wager", "import_past_game", "reset_game", "clone_game", "set_alias", "remove_team"];
 
 // MCP tools wrap the same Games/Room methods the REST layer uses.
 export function buildMcpServer(games, { publicUrl } = {}) {
@@ -35,6 +35,40 @@ export function buildMcpServer(games, { publicUrl } = {}) {
     description: "Pick a past game: import a real aired Jeopardy! game from J! Archive (j-archive.com) and create a new room from it. Give exactly one of game_id (J! Archive's showgame.php?game_id=N), date (YYYY-MM-DD air date), or random=true. Real Daily Doubles are pinned, values are normalized to $200-$1000 / $400-$2000, and clues never revealed on air become pre-played placeholder tiles. Returns code, urls and the game's title.",
     inputSchema: { game_id: z.number().int().positive().optional().describe("J! Archive game id (the N in showgame.php?game_id=N)"), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Air date YYYY-MM-DD"), random: z.boolean().optional().describe("Pick a random regular-season game") },
   }, wrap(({ game_id, date, random }) => importPastGame(games, { game_id, date, random }, { publicUrl: publicUrl || "" })));
+
+  server.registerTool("reset_game", {
+    description: "Moderator: reset THIS room in place, keeping its own board, title and code. Scores go to 0; buzz queue, open clue, Daily Double and Final Jeopardy state are cleared; back to round 1; tiles become unplayed except J! Archive never-aired placeholders. Random Daily Doubles are re-drawn, pinned ones (e.g. J! Archive imports) stay. wipe_teams=false (default) keeps team names; wipe_teams=true removes the teams (their phones go back to join).",
+    inputSchema: { game_code, wipe_teams: z.boolean().optional().describe("true = remove all teams; false/omitted = keep teams with scores reset to 0") },
+  }, wrap(({ game_code, wipe_teams }) => mod(game_code).resetGame({ wipeTeams: wipe_teams === true })));
+
+  server.registerTool("clone_game", {
+    description: "Moderator: play again in a new room. Copies this room's board (title, images, pinned Daily Doubles, placeholders) into a fresh room code with no teams. The old room is untouched except its TV shows a 'moved to new room' link. Returns the new code and URLs.",
+    inputSchema: { game_code, alias: z.string().optional().describe("Optional custom code for the new room: 3-12 letters or digits, case-insensitive. Must not collide with an existing code or alias.") },
+  }, wrap(({ game_code, alias }) => {
+    const r = mod(game_code);
+    const v = validateBoard(r.exportBoard());
+    if (!v.ok) throw new Error("could not clone this room's board: " + v.errors.join("; "));
+    const want = alias === undefined || alias === null ? "" : String(alias).trim().toUpperCase();
+    if (want) {
+      if (!/^[A-Z0-9]{3,12}$/.test(want)) throw new Error("custom code must be 3-12 letters or digits");
+      if (games.db.prepare("SELECT 1 FROM games WHERE code=?").get(want) || games.aliasOwner(want)) throw new Error("custom code " + want + " is already used by another room");
+    }
+    const g = games.create({ seed: v.board });
+    const display = want ? games.setAlias(g.code, want).display_code : g.code;
+    r.setMeta("moved_to", display); r.changed("moved", { to: display });
+    const base = publicUrl || "";
+    return { ...g, display_code: display, from: r.code, name: v.board.name || null, urls: { join: base + "/join/" + display, tv: base + "/tv/" + display, moderator: base + "/mod/" + display } };
+  }));
+
+  server.registerTool("set_alias", {
+    description: "Give a room a custom code (alias), e.g. ASHLEY for TJSL. The room keeps its original code; both work everywhere (pages, QR, API, MCP, websocket). 3-12 letters or digits, case-insensitive. Rejects collisions with existing codes or aliases.",
+    inputSchema: { game_code, alias: z.string().describe("Custom code: 3-12 letters or digits") },
+  }, wrap(({ game_code, alias }) => games.setAlias(game_code, alias)));
+
+  server.registerTool("remove_team", {
+    description: "Moderator: remove (kick) a team from a room. Drops it from the buzz queue and deletes its Final Jeopardy wager/answer; if it was the active buzzer the next queued team is promoted. Not a ban: the same name can rejoin. The team's phone shows 'You were removed from the game' with a rejoin button.",
+    inputSchema: { game_code, team_id: z.number().int().describe("Team id (from get_state teams[].id)") },
+  }, wrap(({ game_code, team_id }) => mod(game_code).removeTeam(team_id)));
 
   server.registerTool("get_board", {
     description: "A game's board for the current (or given) round: categories, values, used flags. With a valid moderator_token it also includes clue text and correct responses.",

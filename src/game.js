@@ -30,7 +30,7 @@ export class Games extends EventEmitter {
     for (let i = 0; i < 200; i++) {
       const len = i < 100 ? CODE_LEN : CODE_LEN + 1;
       code = Array.from(crypto.randomBytes(len), b => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
-      if (!this.db.prepare("SELECT 1 FROM games WHERE code=?").get(code)) break;
+      if (!this.db.prepare("SELECT 1 FROM games WHERE code=?").get(code) && !this.aliasOwner(code)) break;
     }
     const moderator_token = crypto.randomBytes(24).toString("base64url");
     const { lastInsertRowid } = this.db.prepare("INSERT INTO games (code, mod_token, created_at) VALUES (?,?,?)")
@@ -42,15 +42,37 @@ export class Games extends EventEmitter {
     return { code, moderator_token, game_id: room.id };
   }
 
+  aliasOwner(alias) { try { return this.db.prepare("SELECT game_id FROM game_aliases WHERE alias=?").get(this.normalize(alias))?.game_id ?? null; } catch { return null; } }
+  aliasesOf(gameId) { return this.db.prepare("SELECT alias FROM game_aliases WHERE game_id=? ORDER BY created_at, alias").all(gameId).map(x => x.alias); }
+  // Add an alias (custom code) for a room. 3-12 letters or digits, case-insensitive. Rejects collisions with any room code or alias.
+  setAlias(code, alias) {
+    const room = this.get(code);
+    const a = this.normalize(alias);
+    if (!/^[A-Z0-9]{3,12}$/.test(a)) throw new GameError("custom code must be 3-12 letters or digits", 400);
+    if (a === room.code) return { game_code: room.code, alias: a, aliases: this.aliasesOf(room.id), display_code: this.displayCode(room), unchanged: true };
+    const other = this.db.prepare("SELECT id FROM games WHERE code=?").get(a);
+    if (other) throw new GameError(other.id === room.id ? "that is this room's own code" : "custom code " + a + " is already a room code", 409);
+    const owner = this.aliasOwner(a);
+    if (owner && owner !== room.id) throw new GameError("custom code " + a + " is already used by another room", 409);
+    if (!owner) this.db.prepare("INSERT INTO game_aliases (alias, game_id, created_at) VALUES (?,?,?)").run(a, room.id, Date.now());
+    room.changed("alias", { alias: a });
+    return { game_code: room.code, alias: a, aliases: this.aliasesOf(room.id), display_code: this.displayCode(room) };
+  }
+  // The code shown on TV/mod and used in join URLs / QR: the room's alias if it has one, else its code.
+  displayCode(room) { return this.aliasesOf(room.id)[0] || room.code; }
+
   get(code) {
     const c = this.normalize(code);
     if (!c) throw new GameError("game code required");
     let room = this.rooms.get(c);
     if (room) return room;
-    const g = this.db.prepare("SELECT id, code, mod_token FROM games WHERE code=?").get(c);
+    let g = this.db.prepare("SELECT id, code, mod_token FROM games WHERE code=?").get(c);
+    if (!g) { const id = this.aliasOwner(c); if (id) g = this.db.prepare("SELECT id, code, mod_token FROM games WHERE id=?").get(id); }
     if (!g) throw new GameError("no game with code " + c, 404);
+    room = this.rooms.get(g.code); // looked up via an alias: reuse the canonical room instance
+    if (room) return room;
     room = new Room(this.db, g.id, g.code, g.mod_token, (evt) => this.emit("change", { code: g.code, ...evt }));
-    this.rooms.set(c, room);
+    this.rooms.set(g.code, room);
     return room;
   }
 
@@ -632,6 +654,75 @@ export class Room {
     return out;
   }
 
+  // Moderator removes a team. Buzzes and FJ entries cascade away; if it was the active buzzer the next queued
+  // team is promoted; control / Daily Double references to it are cleared. Not a ban: the same name can rejoin.
+  removeTeam(id) {
+    const t = this.db.prepare("SELECT id, name, score FROM teams WHERE game_id=? AND id=?").get(this.id, Number(id));
+    if (!t) throw new GameError("team not found in game " + this.code, 404);
+    const wasActive = this.activeBuzz()?.team_id === t.id;
+    this.db.prepare("DELETE FROM teams WHERE id=?").run(t.id);
+    this.db.prepare("DELETE FROM buzzes WHERE game_id=? AND team_id=?").run(this.id, t.id);
+    this.db.prepare("DELETE FROM fj_entries WHERE game_id=? AND team_id=?").run(this.id, t.id);
+    for (const k of ["control_team_id", "dd_team_id"]) if (Number(this.meta(k)) === t.id) this.setMeta(k, null);
+    let next = null;
+    if (wasActive && this.currentClueId) {
+      next = this.db.prepare("SELECT b.team_id FROM buzzes b WHERE b.clue_id=? AND b.status='queued' ORDER BY b.ts, b.id LIMIT 1").get(this.currentClueId);
+      if (next) this.db.prepare("UPDATE buzzes SET status='active' WHERE clue_id=? AND team_id=?").run(this.currentClueId, next.team_id);
+    }
+    this.changed("team_removed", { team_id: t.id, name: t.name });
+    return { game_code: this.code, removed: { team_id: t.id, name: t.name }, promoted_team_id: next ? next.team_id : null, teams: this.teams() };
+  }
+
+  // Reset THIS room in place, keeping its own board, title and code (unlike reseed, which reloads a board).
+  // Scores -> 0, buzz queue / open clue / DD / FJ state cleared, round 1. Tiles become unplayed except tiles that were
+  // pre-marked played at seeding (J! Archive never-aired placeholders). Randomly placed Daily Doubles are re-drawn;
+  // pinned ones (daily_double=2, e.g. J! Archive imports) stay. wipeTeams removes the teams (phones go back to join).
+  resetGame({ wipeTeams = false } = {}) {
+    this.clearLock();
+    const db = this.db;
+    db.exec("BEGIN");
+    try {
+      db.prepare("DELETE FROM buzzes WHERE game_id=?").run(this.id);
+      db.prepare("DELETE FROM fj_entries WHERE game_id=?").run(this.id);
+      db.prepare("DELETE FROM score_events WHERE game_id=?").run(this.id);
+      if (wipeTeams) db.prepare("DELETE FROM teams WHERE game_id=?").run(this.id);
+      else db.prepare("UPDATE teams SET score=0 WHERE game_id=?").run(this.id);
+      db.prepare("UPDATE clues SET used=pre_used WHERE category_id IN (SELECT id FROM categories WHERE game_id=?)").run(this.id);
+      db.prepare("UPDATE clues SET daily_double=0 WHERE daily_double=1 AND category_id IN (SELECT id FROM categories WHERE game_id=?)").run(this.id);
+      assignDailyDoubles(db, this.id);
+      const title = this.meta("title"), moved = this.meta("moved_to");
+      db.prepare("DELETE FROM game_meta WHERE game_id=?").run(this.id);
+      const set = db.prepare("INSERT OR REPLACE INTO game_meta (game_id, key, value) VALUES (?,?,?)");
+      if (title) set.run(this.id, "title", title);
+      if (moved) set.run(this.id, "moved_to", moved);
+      set.run(this.id, "round", "jeopardy");
+      set.run(this.id, "seeded", String(Date.now()));
+      set.run(this.id, "reset_at", String(Date.now()));
+      db.exec("COMMIT");
+    } catch (e) { db.exec("ROLLBACK"); throw e; }
+    this.changed("reset", { wipe_teams: !!wipeTeams });
+    return { game_code: this.code, ok: true, wipe_teams: !!wipeTeams, round: this.round, teams: this.teams(), daily_doubles: this.dailyDoubles() };
+  }
+
+  // The room's board as board JSON (title, images, pinned Daily Doubles, pre-used placeholders preserved).
+  exportBoard() {
+    const board = {};
+    for (const round of ["jeopardy", "double", "final"]) {
+      board[round] = this.db.prepare("SELECT id, name FROM categories WHERE game_id=? AND round=? ORDER BY position").all(this.id, round).map(c => ({
+        name: c.name,
+        clues: this.db.prepare("SELECT value, clue, answer, image, daily_double, pre_used FROM clues WHERE category_id=? ORDER BY value, id").all(c.id).map(q => {
+          const row = [q.value, q.clue, q.answer ?? ""];
+          if (q.image) row.push(q.image);
+          if (q.daily_double === 2 || q.pre_used) { while (row.length < 4) row.push(null); row.push(q.daily_double === 2); }
+          if (q.pre_used) row.push(true);
+          return row;
+        }),
+      }));
+    }
+    const title = this.meta("title");
+    return title ? { name: title, ...board } : board;
+  }
+
   reseed({ wipeTeams = false, seed } = {}) {
     const title = seed?.name || null;
     if (seed) { const { name, ...rounds } = seed; seed = rounds; }
@@ -650,7 +741,9 @@ export class Room {
     const last = lastId && !this.currentClueId ? this.clueRow(Number(lastId)) : null;
     return {
       game_code: this.code,
+      display_code: (() => { try { return this.db.prepare("SELECT alias FROM game_aliases WHERE game_id=? ORDER BY created_at, alias LIMIT 1").get(this.id)?.alias || this.code; } catch { return this.code; } })(),
       name: this.meta("title"),
+      moved_to: this.meta("moved_to"),
       round: this.round,
       round_label: { jeopardy: "Jeopardy!", double: "Double Jeopardy!", final: "Final Jeopardy!" }[this.round],
       board: this.board({ answers }),

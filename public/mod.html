@@ -123,6 +123,19 @@ body.focus main>section{position:static;flex:0 0 auto;min-height:0;max-height:40
 #board .tile.ddmark{box-shadow:inset 0 0 0 3px rgba(255,204,0,.55)}
 body.focus #ddpanel{margin:0!important;padding:3px 6px!important}
 body.focus #ddpanel .row{flex-wrap:wrap}
+#gamemenu{position:fixed;z-index:9000;right:10px;top:56px;width:min(380px,94vw);background:#00003a;border:3px solid #FFCC00;border-radius:14px;padding:12px 14px;color:#fff;box-shadow:0 6px 24px #000;max-height:88dvh;overflow:auto}
+#gamemenu h3{margin:0 0 6px;color:#FFCC00}
+#gamemenu .gh{font-size:.9rem;opacity:.85;margin:8px 0 4px}
+#gamemenu .row{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0}
+#gamemenu button{font-size:1rem;padding:10px 12px;border-radius:10px;flex:1 1 auto}
+#gamemenu .armed{outline:3px solid #fff;background:#c78a00!important;color:#000}
+#gamemenu .gmsg{min-height:1.2em;font-size:.95rem;color:#ffb3b3}
+#newroom{position:fixed;z-index:9001;left:50%;top:12px;transform:translateX(-50%);width:min(560px,94vw);background:#00003a;border:3px solid #FFCC00;border-radius:14px;padding:12px 16px;color:#fff;box-shadow:0 6px 24px #000;text-align:center}
+#newroom .nrcode{font-size:2.4rem;font-weight:900;color:#FFCC00;letter-spacing:.2em}
+#newroom .nrurl{font-size:1.15rem;font-weight:700;word-break:break-all}
+.team button.kick{padding:4px 8px;min-width:28px}
+.team button.kick.armed{background:#c78a00;color:#000;outline:2px solid #fff}
+#newroom .row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:8px}
 </style><style>.clueimg.broken{display:none!important}.imgnote{text-align:center;opacity:.7;font-size:.9em;font-style:italic;margin:.5vh 0}.clueimg[style*="display: none"]+.imgnote{display:none}</style>
 <script>/* imported past games hotlink j-archive.com pictures, many of which no longer exist: show a note instead of a broken icon */(function(){function note(i,on){var n=i.nextElementSibling,has=n&&n.classList&&n.classList.contains("imgnote");if(on&&!has){n=document.createElement("div");n.className="imgnote";n.textContent="(picture unavailable)";i.parentNode.insertBefore(n,i.nextSibling);}else if(!on&&has)n.remove();}
 document.addEventListener("error",function(e){var i=e.target;if(i&&i.tagName==="IMG"&&i.classList.contains("clueimg")){i.classList.add("broken");note(i,true);}},true);
@@ -137,10 +150,13 @@ document.addEventListener("load",function(e){var i=e.target;if(i&&i.tagName==="I
     <button id="back" class="skip" style="display:none">◀ Back</button>
     <button id="advance" class="skip">Next round ▶</button>
     <button id="mute" aria-label="mute sounds">🔔</button>
+    <button id="gamebtn" class="skip" aria-haspopup="true" aria-expanded="false">⚙ Game</button>
     <span id="modes" role="group" aria-label="view mode"><button data-mode="controls">Controls</button><button data-mode="combined">Combined</button><button data-mode="focus">Board focus</button></span>
   </div>
 </header>
-<div id="focusbar"><span id="modes2"></span><button id="drawerbtn" class="skip">☰ Panels</button><button id="fb-back" class="skip" style="display:none">◀ Back</button><button id="fb-advance" class="skip">Next ▶</button><button id="fb-reveal" class="skip">Tap to reveal answer</button><button id="fb-mute" class="skip">🔔</button></div>
+<div id="focusbar"><span id="modes2"></span><button id="drawerbtn" class="skip">☰ Panels</button><button id="fb-back" class="skip" style="display:none">◀ Back</button><button id="fb-advance" class="skip">Next ▶</button><button id="fb-reveal" class="skip">Tap to reveal answer</button><button id="fb-mute" class="skip">🔔</button><button id="fb-game" class="skip" aria-haspopup="true" aria-expanded="false">⚙ Game</button></div>
+<div id="gamemenu" role="dialog" aria-label="Game menu" style="display:none"></div>
+<div id="newroom" role="status" style="display:none"></div>
 <div id="drawer"></div>
 <main id="main">
   <div id="tvpane"><iframe id="tvframe" title="TV board" src="about:blank"></iframe></div>
@@ -178,6 +194,7 @@ const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&g
 const money=v=>(v<0?"-$":"$")+Math.abs(v).toLocaleString();
 $("code").textContent=code;$("tvlink").href="/tv/"+code;$("qr").src="/games/"+code+"/qr.svg";
 $("joinurl").innerHTML='<a href="/join/'+code+'" target="_blank">'+location.origin+'/join/'+code+'</a>';
+function showDisplayCode(dc){ if(!dc||showDisplayCode.cur===dc) return; showDisplayCode.cur=dc; $("code").textContent=dc; $("joinurl").innerHTML='<a href="/join/'+dc+'" target="_blank">'+location.origin+'/join/'+dc+'</a>'; $("qr").src="/games/"+encodeURIComponent(dc)+"/qr.svg"; $("tvlink").href="/tv/"+dc; }
 async function call(p,b){$("err").textContent="";const r=await fetch("/games/"+code+p,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b||{})});const j=await r.json();if(!r.ok){$("err").textContent=j.error;throw new Error(j.error);}return j;}
 let refreshing=false,refreshAgain=false;async function refresh(){if(refreshing){refreshAgain=true;return;}refreshing=true;try{const r=await fetch("/games/"+code+"/state?mod=1");if(r.ok){st=await r.json();modSounds(st);render();}}finally{refreshing=false;if(refreshAgain){refreshAgain=false;refresh();}}}
 function connect(){const ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws?game="+code);
@@ -262,7 +279,15 @@ $("fb-reveal").onclick=()=>{ if(st&&st.fj){ansShown=!ansShown;render();} else $(
 $("fb-mute").onclick=()=>$("mute").click();
 applyMode();
 
+// ---- remove (kick) a team: tap ✕, then tap again within 4 s (no dialogs) ----
+let kickArmed=null, kickTimer=null;
+function kickTeam(id){
+  if(kickArmed!==id){ kickArmed=id; clearTimeout(kickTimer); kickTimer=setTimeout(()=>{ kickArmed=null; if(st) render(); }, 4000); render(); return; }
+  clearTimeout(kickTimer); kickArmed=null;
+  fetch("/games/"+code+"/teams/"+id+"/remove",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).then(async r=>{ if(!r.ok){ const j=await r.json().catch(()=>({})); $("err").textContent=j.error||("HTTP "+r.status); } }).catch(()=>{}).then(()=>refresh());
+}
 function render(){
+  if(st.display_code) showDisplayCode(st.display_code);
   syncAnswerKey();
   renderFJM();
   $("round").textContent=st.round_label; updateRoundButtons();
@@ -289,7 +314,9 @@ function render(){
   $("queue").innerHTML=q.length?q.map(x=>'<div class="q '+x.status+'">'+x.position+'. '+esc(x.team)+' <small>'+x.status+(x.in_lockout?" · lockout":"")+'</small></div>').join(""):"—";
   $("teams").innerHTML=st.teams.length?st.teams.map(t=>'<div class="team"><span class="n">'+esc(t.name)+'</span><span class="s">'+money(t.score)+'</span>'+
     (st.round==="final"&&c?'<button class="ok" data-fj="correct" data-t="'+t.id+'">✔</button><button class="bad" data-fj="incorrect" data-t="'+t.id+'">✘</button>':'')+
-    '<button class="skip" data-d="-100" data-t="'+t.id+'">−100</button><button class="skip" data-d="100" data-t="'+t.id+'">+100</button></div>').join(""):"No teams yet";
+    '<button class="skip" data-d="-100" data-t="'+t.id+'">−100</button><button class="skip" data-d="100" data-t="'+t.id+'">+100</button>'+
+    '<button class="bad kick'+(kickArmed===t.id?" armed":"")+'" data-kick="'+t.id+'" title="Remove '+esc(t.name)+'" aria-label="Remove '+esc(t.name)+'">'+(kickArmed===t.id?"Remove?":"✕")+'</button></div>').join(""):"No teams yet";
+  $("teams").querySelectorAll("button[data-kick]").forEach(b=>b.onclick=()=>kickTeam(Number(b.dataset.kick)));
   $("teams").querySelectorAll("button[data-d]").forEach(b=>b.onclick=()=>call("/score",{team:Number(b.dataset.t),delta:Number(b.dataset.d)}).catch(()=>{}));
   $("teams").querySelectorAll("button[data-fj]").forEach(b=>b.onclick=()=>fjAmountBar(b.dataset.fj, Number(b.dataset.t)));
 }
@@ -369,6 +396,64 @@ function updateRoundButtons(){
 }
 (async()=>{
   refresh();connect();
+})();
+</script><script>
+// ---- Game menu: reset this room / play again in a new room (in-page, tap-again confirms; no confirm()/alert()/prompt()) ----
+(function(){
+  const menu=$("gamemenu"); let armKey=null, armTimer=null;
+  const esc2=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  function setExpanded(on){ for(const id of ["gamebtn","fb-game"]) $(id).setAttribute("aria-expanded", on?"true":"false"); }
+  function disarm(){ clearTimeout(armTimer); armKey=null; menu.querySelectorAll("button.armed").forEach(b=>{ b.classList.remove("armed"); b.textContent=b.dataset.label; }); }
+  function closeMenu(){ disarm(); menu.style.display="none"; setExpanded(false); }
+  function openMenu(){
+    disarm();
+    menu.innerHTML='<h3>Game <span style="float:right"><button class="skip" id="gm-close" style="flex:none;padding:4px 10px">✕</button></span></h3>'
+      +'<div class="gh"><b>Reset this room</b> — same code and same board. Scores go to $0, back to round 1, tiles unplayed, Daily Doubles reshuffled (J! Archive Daily Doubles stay put).</div>'
+      +'<div class="row"><button class="skip" data-act="reset-keep" data-label="Reset · keep teams">Reset · keep teams</button><button class="bad" data-act="reset-clear" data-label="Reset · clear teams">Reset · clear teams</button></div>'
+      +'<div class="gh"><b>Play again in a new room</b> — copies this board into a fresh code with no teams. This room stays as it is.</div>'
+      +'<div class="row"><input id="gm-clone-alias" maxlength="12" placeholder="Custom code for new room (optional)" autocomplete="off" autocapitalize="characters" style="flex:1 1 100%;padding:9px;border-radius:8px;border:0;text-transform:uppercase"><button class="gold" data-act="clone" data-label="Play again in a new room">Play again in a new room</button></div>'
+      +'<div class="gh"><b>Custom code for this room</b> — an extra code (3–12 letters or digits) that opens this same room. The current code keeps working.</div>'
+      +'<div class="row"><input id="gm-alias" maxlength="12" placeholder="e.g. ASHLEY" autocomplete="off" autocapitalize="characters" style="flex:1 1 60%;padding:9px;border-radius:8px;border:0;text-transform:uppercase"><button class="skip" id="gm-alias-set">Set custom code</button></div>'
+      +'<div class="gmsg" id="gm-msg"></div>';
+    menu.style.display="block"; setExpanded(true);
+    const anchor = document.body.classList.contains("focus") ? $("fb-game") : $("gamebtn");
+    const r=anchor.getBoundingClientRect(); menu.style.top=Math.max(6, r.bottom+6)+"px";
+    $("gm-close").onclick=closeMenu;
+    $("gm-alias-set").onclick=async()=>{ const a=$("gm-alias").value.trim(); const msg=$("gm-msg"); if(!a){ msg.textContent="Type a custom code first."; return; }
+      try{ const r=await post("/alias",{alias:a}); msg.style.color="#9f9"; msg.textContent="Custom code "+r.display_code+" now opens this room."; refresh(); }catch(e){ msg.style.color=""; msg.textContent=e.message; } };
+    menu.querySelectorAll("button[data-act]").forEach(b=>b.onclick=()=>onAct(b));
+  }
+  const ASK={ "reset-keep":"Tap again: reset, KEEP teams (scores → $0)", "reset-clear":"Tap again: reset and CLEAR all teams", "clone":"Tap again: create a new room with this board" };
+  async function post(p,b){ const r=await fetch("/games/"+code+p,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b||{})}); const j=await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||("HTTP "+r.status)); return j; }
+  async function onAct(b){
+    const act=b.dataset.act;
+    if(armKey!==act){ disarm(); armKey=act; b.classList.add("armed"); b.textContent=ASK[act]; armTimer=setTimeout(disarm,5000); return; }
+    disarm();
+    menu.querySelectorAll("button[data-act]").forEach(x=>x.disabled=true);
+    try{
+      if(act==="clone"){
+        const alias=($("gm-clone-alias")||{value:""}).value.trim();
+        const g=await post("/clone", alias?{alias}:{});
+        try{ sessionStorage.setItem("jeopardy_newroom", JSON.stringify({code:g.code, shown:g.display_code||g.code, from:code, join:location.host+"/join/"+(g.display_code||g.code), name:g.name||""})); }catch(e){}
+        location.href="/mod/"+(g.display_code||g.code); return;
+      }
+      await post("/reset",{wipe_teams:act==="reset-clear"});
+      closeMenu(); refresh();
+    }catch(e){ const msg=$("gm-msg"); if(msg) msg.textContent=e.message; menu.querySelectorAll("button[data-act]").forEach(x=>x.disabled=false); }
+  }
+  $("gamebtn").onclick=()=> menu.style.display==="none" ? openMenu() : closeMenu();
+  $("fb-game").onclick=$("gamebtn").onclick;
+  document.addEventListener("keydown",e=>{ if(e.key==="Escape") closeMenu(); });
+  // banner on the new room after "Play again in a new room"
+  let nr=null; try{ nr=JSON.parse(sessionStorage.getItem("jeopardy_newroom")||"null"); }catch(e){}
+  if(nr && (nr.code===code || nr.shown===code)){
+    try{ sessionStorage.removeItem("jeopardy_newroom"); }catch(e){}
+    const box=$("newroom");
+    box.innerHTML='<div>New room ready'+(nr.from?' (copied from '+esc2(nr.from)+')':'')+'. Put this on the TV:</div><div class="nrcode">'+esc2(nr.shown||nr.code)+'</div><div class="nrurl">'+esc2(location.host+"/join/"+(nr.shown||nr.code))+'</div>'
+      +'<div class="row"><a href="/tv/'+esc2(nr.shown||nr.code)+'" target="_blank"><button class="gold">Open TV display ↗</button></a><button class="skip" id="nr-close">Got it</button></div>';
+    box.style.display="block";
+    $("nr-close").onclick=()=>{ box.style.display="none"; };
+  }
 })();
 </script><script>
 // ---- Daily Double panel + subtle DD marks on the embedded TV board ----

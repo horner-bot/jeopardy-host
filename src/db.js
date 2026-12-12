@@ -49,6 +49,15 @@ export function openDb(file = process.env.DB_PATH || "./data/jeopardy.db") {
   // migration: Daily Doubles (0 = none, 1 = assigned, 2 = pinned in board JSON)
   if (!db.prepare("PRAGMA table_info(clues)").all().some(c => c.name === "daily_double")) db.exec("ALTER TABLE clues ADD COLUMN daily_double INTEGER NOT NULL DEFAULT 0");
 
+  // migration: pre-marked played tiles (J! Archive clues never revealed on air). Reset keeps these used.
+  if (!db.prepare("PRAGMA table_info(clues)").all().some(c => c.name === "pre_used")) {
+    db.exec("ALTER TABLE clues ADD COLUMN pre_used INTEGER NOT NULL DEFAULT 0");
+    db.prepare("UPDATE clues SET pre_used=1 WHERE used=1 AND clue=?").run("(This clue was never revealed on the air. Moderator's call: make one up, or skip it.)");
+  }
+
+  // aliases: custom codes (3-12 letters/digits, stored uppercase) that resolve to an existing room
+  db.exec("CREATE TABLE IF NOT EXISTS game_aliases (alias TEXT PRIMARY KEY, game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE, created_at INTEGER NOT NULL)");
+
   db.prepare("INSERT OR REPLACE INTO schema_info (key, value) VALUES ('version', ?)").run(SCHEMA_VERSION);
   return db;
 }
@@ -66,7 +75,7 @@ export function seedGame(db, gameId, { wipeTeams = false, seed = SEED } = {}) {
     if (wipeTeams) db.prepare("DELETE FROM teams WHERE game_id=?").run(gameId);
     else db.prepare("UPDATE teams SET score=0 WHERE game_id=?").run(gameId);
     const insCat = db.prepare("INSERT INTO categories (game_id, round, position, name) VALUES (?,?,?,?)");
-    const insClue = db.prepare("INSERT INTO clues (category_id, value, clue, answer, image, daily_double, used) VALUES (?,?,?,?,?,?,?)");
+    const insClue = db.prepare("INSERT INTO clues (category_id, value, clue, answer, image, daily_double, used, pre_used) VALUES (?,?,?,?,?,?,?,?)");
     for (const [round, cats] of Object.entries(seed)) {
       cats.forEach((c, i) => {
         const { lastInsertRowid } = insCat.run(gameId, round, i, c.name);
@@ -75,7 +84,7 @@ export function seedGame(db, gameId, { wipeTeams = false, seed = SEED } = {}) {
           const image = row.length > 3 && typeof row[3] === "string" ? row[3] : null;
           const pinned = row.length > 4 && row[4] === true;
           const used = row.length > 5 && row[5] === true && round !== "final"; // pre-marked played (e.g. clue never revealed on air)
-          insClue.run(Number(lastInsertRowid), v, clue ?? "", ans, image || null, pinned ? 2 : 0, used ? 1 : 0);
+          insClue.run(Number(lastInsertRowid), v, clue ?? "", ans, image || null, pinned ? 2 : 0, used ? 1 : 0, used ? 1 : 0);
         }
       });
     }

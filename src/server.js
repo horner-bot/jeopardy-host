@@ -23,6 +23,23 @@ const app = express();
 app.set("trust proxy", true);
 app.use(express.json({ limit: "6mb" }));
 
+// Shared by REST /clone and MCP clone_game. Optional custom code becomes the new room's alias.
+function cloneRoom(r, alias, b) {
+  const v = validateBoard(r.exportBoard());
+  if (!v.ok) throw new GameError("could not clone this room's board: " + v.errors.join("; "), 500);
+  const want = alias === undefined || alias === null ? "" : String(alias).trim();
+  if (want) {
+    const a = want.toUpperCase();
+    if (!/^[A-Z0-9]{3,12}$/.test(a)) throw new GameError("custom code must be 3-12 letters or digits", 400);
+    if (games.db.prepare("SELECT 1 FROM games WHERE code=?").get(a) || games.aliasOwner(a)) throw new GameError("custom code " + a + " is already used by another room", 409);
+  }
+  const g = games.create({ seed: v.board });
+  let display = g.code;
+  if (want) display = games.setAlias(g.code, want).display_code;
+  r.setMeta("moved_to", display);
+  r.changed("moved", { to: display });
+  return { ...g, display_code: display, from: r.code, name: v.board.name || null, urls: { join: b + "/join/" + display, tv: b + "/tv/" + display, moderator: b + "/mod/" + display, mcp: b + "/mcp" } };
+}
 const baseUrl = (req) => PUBLIC_URL || (req.protocol + "://" + req.get("host"));
 const bearer = (req) => (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
 const modToken = (req) => req.get("x-moderator-token") || req.body?.moderator_token || req.query.moderator_token || bearer(req) || "";
@@ -97,8 +114,8 @@ app.get("/games/:code/clue/:id/image", (req, res) => { try {
 app.get("/games/:code/qr.svg", async (req, res) => {
   try {
     const r = room(req);
-    const svg = await QRCode.toString(baseUrl(req) + "/join/" + r.code, { type: "svg", margin: 1, color: { dark: "#000000", light: "#ffffff" } });
-    res.type("image/svg+xml").set("Cache-Control", "public, max-age=3600").send(svg);
+    const svg = await QRCode.toString(baseUrl(req) + "/join/" + games.displayCode(r), { type: "svg", margin: 1, color: { dark: "#000000", light: "#ffffff" } });
+    res.type("image/svg+xml").set("Cache-Control", "no-cache").send(svg);
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
@@ -134,6 +151,19 @@ app.post("/games/:code/fj/reveal_next", h((req) => modRoom(req).fjRevealNext()))
 app.post("/games/:code/fj/judge", h((req) => { const b = req.body || {}; const result = b.result ?? (b.correct === true ? "correct" : b.correct === false ? "incorrect" : undefined); return modRoom(req).fjJudge({ team: b.team ?? b.team_id, result }); }));
 
 app.post("/games/:code/buzzer", h((req) => modRoom(req).setBuzzer({ open: req.body?.open !== false && req.body?.open !== "false" })));
+// Moderator "Game" menu: reset this room in place (keeps its own board + code). Body: {wipe_teams?: boolean}
+// Moderator removes (kicks) a team; not a ban, the name can rejoin.
+app.post("/games/:code/teams/:id/remove", h((req) => modRoom(req).removeTeam(req.params.id)));
+app.post("/games/:code/reset", h((req) => modRoom(req).resetGame({ wipeTeams: req.body?.wipe_teams === true || req.body?.wipe_teams === "true" })));
+// Play again in a new room: clone this room's board (title, images, pinned DDs, placeholders) into a fresh code, no teams.
+app.post("/games/:code/clone", h((req, res) => {
+  const out = cloneRoom(modRoom(req), req.body?.alias ?? req.body?.custom_code, baseUrl(req));
+  res.status(201);
+  return out;
+}));
+// Custom code (alias) for a room: {alias}. 3-12 letters/digits, case-insensitive; collisions with codes/aliases are rejected.
+app.post("/games/:code/alias", h((req) => modRoom(req) && games.setAlias(req.params.code, req.body?.alias ?? req.body?.code)));
+app.get("/games/:code/alias", h((req) => { const r = room(req); return { game_code: r.code, aliases: games.aliasesOf(r.id), display_code: games.displayCode(r) }; }));
 app.post("/games/:code/reseed", h((req, res) => {
   const body = req.body || {};
   const hasBoard = body && typeof body === "object" && Object.keys(body).some((k) => ["jeopardy", "double", "final", "board"].includes(k));

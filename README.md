@@ -198,3 +198,18 @@ One-time setup:
 3. Optional: set `HOST_TOKEN` as a container environment variable in Manager.
 
 Launchpad recreates the container on each deploy, so SQLite game data resets when you redeploy.
+
+## Moderator "Game" menu, reset, play again, aliases, removing teams
+
+- **Game menu** (⚙ Game in the header, or in the board-focus bar): **Reset · keep teams**, **Reset · clear teams**, **Play again in a new room**
+  (optional custom code for the new room) and **Custom code for this room**. Every action needs a second tap within 5 s (in-page, no dialogs).
+- `POST /games/:code/reset {wipe_teams}` / MCP `reset_game`: resets this room in place, keeping its own board, title and code. Scores go to 0, buzz queue,
+  open clue, Daily Double and Final Jeopardy state are cleared, back to round 1. Tiles become unplayed except tiles pre-marked played when the board was
+  loaded (J! Archive never-aired placeholders, `pre_used`). Randomly placed Daily Doubles are re-drawn; pinned ones stay. `wipe_teams: true` removes the teams.
+- `POST /games/:code/clone {alias?}` / MCP `clone_game`: copies the board (title, images, pinned DDs, placeholders) into a fresh room with no teams.
+  The old room is unchanged except its TV shows a "moved to new room" link.
+- `POST /games/:code/alias {alias}`, `GET /games/:code/alias` / MCP `set_alias`: adds a custom code (3-12 letters or digits, case-insensitive) that resolves to the
+  same room everywhere (pages, QR, API, MCP, websocket). The original code keeps working. Collisions with any code or alias are rejected (409).
+  TV/mod show the alias as the code, and join URLs/QR use it. Aliases live in the `game_aliases` table.
+- `POST /games/:code/teams/:id/remove` / MCP `remove_team {game_code, team_id}`: removes a team, drops it from the buzz queue (the next queued team is promoted
+  if it was the active buzzer) and deletes its Final Jeopardy wager/answer. Not a ban: the phone shows "You were removed from the game" with a Rejoin button.

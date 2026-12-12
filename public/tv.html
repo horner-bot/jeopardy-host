@@ -82,7 +82,7 @@ document.addEventListener("load",function(e){var i=e.target;if(i&&i.tagName==="I
   <div id="scores"></div>
 </div>
 <div id="snd">🔊 Click to enable sound</div>
-<div id="fjtv"></div>
+<div id="fjtv"></div><div id="movedto" style="display:none;position:fixed;left:50%;top:9vh;transform:translateX(-50%);z-index:60;background:#00003a;border:.5vh solid #FFCC00;border-radius:1.5vh;padding:1.5vh 3vh;color:#fff;font-size:3.2vh;font-weight:800;text-align:center"><a id="movedlink" style="color:#FFCC00"></a></div>
 <div id="pick"><div style="font-size:5vh;color:#FFCC00;font-weight:900">JEOPARDY! TV</div><input id="pc" placeholder="CODE" maxlength="8"><button onclick="location.href='/tv/'+document.getElementById('pc').value.trim().toUpperCase()">SHOW BOARD</button></div>
 <script src="/sounds.js"></script>
 <script>
@@ -158,6 +158,8 @@ function fjTvClock(){
 function setImg(src){const im=$('clueimg'); if(src){ if(im.getAttribute('src')!==src) im.setAttribute('src',src); im.style.display='block'; } else { im.style.display='none'; im.removeAttribute('src'); }}
 function render(){
   renderFJTV();
+  { const mv=$("movedto"); if(st.moved_to){ mv.style.display=EMBED?"none":"block"; const a=$("movedlink"); a.textContent="This game moved to a new room: "+st.moved_to+" →"; a.href="/tv/"+encodeURIComponent(st.moved_to); } else mv.style.display="none"; }
+  { const dc=st.display_code||code; if($("jcode").textContent!==dc){ $("jcode").textContent=dc; $("jurl").textContent=location.host+"/join/"+dc; $("qr").src="/games/"+encodeURIComponent(dc)+"/qr.svg"; } }
   $("round").textContent=st.round_label.toUpperCase();
   $("gtitle").textContent=st.name||""; $("gtitle").style.display=st.name?"":"none"; if(st.name) document.title=st.name+" — TV";
   const b=$("board");
