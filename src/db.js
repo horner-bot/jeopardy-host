@@ -44,6 +44,9 @@ export function openDb(file = process.env.DB_PATH || "./data/jeopardy.db") {
       wager INTEGER, answer TEXT, result TEXT, delta INTEGER,
       PRIMARY KEY (game_id, team_id));
   `);
+  // migration: optional clue image (https URL or data:image URL)
+  if (!db.prepare("PRAGMA table_info(clues)").all().some(c => c.name === "image")) db.exec("ALTER TABLE clues ADD COLUMN image TEXT");
+
   db.prepare("INSERT OR REPLACE INTO schema_info (key, value) VALUES ('version', ?)").run(SCHEMA_VERSION);
   return db;
 }
@@ -61,11 +64,15 @@ export function seedGame(db, gameId, { wipeTeams = false, seed = SEED } = {}) {
     if (wipeTeams) db.prepare("DELETE FROM teams WHERE game_id=?").run(gameId);
     else db.prepare("UPDATE teams SET score=0 WHERE game_id=?").run(gameId);
     const insCat = db.prepare("INSERT INTO categories (game_id, round, position, name) VALUES (?,?,?,?)");
-    const insClue = db.prepare("INSERT INTO clues (category_id, value, clue, answer) VALUES (?,?,?,?)");
+    const insClue = db.prepare("INSERT INTO clues (category_id, value, clue, answer, image) VALUES (?,?,?,?,?)");
     for (const [round, cats] of Object.entries(seed)) {
       cats.forEach((c, i) => {
         const { lastInsertRowid } = insCat.run(gameId, round, i, c.name);
-        for (const [v, clue, ans] of c.clues) insClue.run(Number(lastInsertRowid), v, clue, ans);
+        for (const row of c.clues) {
+          const [v, clue, ans] = row;
+          const image = row.length > 3 ? row[3] : null;
+          insClue.run(Number(lastInsertRowid), v, clue ?? "", ans, image || null);
+        }
       });
     }
     const setMeta = db.prepare("INSERT OR REPLACE INTO game_meta (game_id, key, value) VALUES (?,?,?)");

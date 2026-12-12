@@ -57,6 +57,8 @@ html,body{margin:0;height:100%;background:#000;color:#fff;font-family:"Swiss 911
  #joininfo{font-size:1.8vh}#joininfo b{font-size:2.4vh}
  #clue .text{font-size:5.5vh}
 }
+.clueimg{display:block;object-fit:contain;margin:1vh auto;max-width:92%;max-height:62vh;border-radius:8px;background:#0003}
+#fjtv .clueimg{max-height:68vh}
 </style></head><body>
 <div id="app">
   <div id="top"><div id="round">JEOPARDY!</div><div id="gtitle" style="display:none;color:#FFCC00;font-size:2.8vh;font-weight:800;max-width:40vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div><div id="joininfo">JOIN: <span id="jurl"></span> · CODE <b id="jcode"></b></div><div id="status">connecting…</div><button id="mute" aria-label="mute sounds">🔔</button><img id="qr" alt=""></div>
@@ -66,7 +68,7 @@ html,body{margin:0;height:100%;background:#000;color:#fff;font-family:"Swiss 911
 </div>
 <div id="snd">🔊 Click to enable sound</div>
 <div id="fjtv"></div>
-<div id="clue"><div class="meta"></div><div class="text"></div><div class="ans"></div></div>
+<div id="clue"><div class="meta"></div><img class="clueimg" id="clueimg" alt="" style="display:none"><div class="text"></div><div class="ans"></div></div>
 <div id="pick"><div style="font-size:5vh;color:#FFCC00;font-weight:900">JEOPARDY! TV</div><input id="pc" placeholder="CODE" maxlength="8"><button onclick="location.href='/tv/'+document.getElementById('pc').value.trim().toUpperCase()">SHOW BOARD</button></div>
 <script src="/sounds.js"></script>
 <script>
@@ -114,7 +116,7 @@ function renderFJTV(){
   if(fj.phase==="fj_category"){
     h='<div class="lbl">FINAL JEOPARDY! CATEGORY</div><div class="big">'+esc(fj.category)+'</div><div class="mid">Teams are wagering…</div>';
   } else if(fj.phase==="fj_clue"){
-    h='<div class="clock" id="fjtvclock"></div><div class="lbl">'+esc(fj.category)+'</div><div class="big">'+esc(fj.clue)+'</div>';
+    h='<div class="clock" id="fjtvclock"></div><div class="lbl">'+esc(fj.category)+'</div>'+(fj.image?'<img class="clueimg" alt="" src="'+esc(fj.image)+'">':"")+(fj.clue?'<div class="big">'+esc(fj.clue)+'</div>':"");
   } else if(fj.phase==="fj_reveal"){
     const rv=fj.reveal, t=fj.teams.find(x=>x.team_id===rv.team_id)||{};
     h='<div class="lbl">FINAL JEOPARDY! · TEAM '+(rv.index+1)+' OF '+rv.total+'</div><div class="big">'+esc(t.name)+'</div>';
@@ -138,6 +140,7 @@ function fjTvClock(){
   fjTvTick=setTimeout(fjTvClock,250);
 }
 
+function setImg(src){const im=$('clueimg'); if(src){ if(im.getAttribute('src')!==src) im.setAttribute('src',src); im.style.display='block'; } else { im.style.display='none'; im.removeAttribute('src'); }}
 function render(){
   renderFJTV();
   $("round").textContent=st.round_label.toUpperCase();
@@ -155,8 +158,8 @@ function render(){
     if(EMBED) b.querySelectorAll('.tile:not(.used):not(.current)').forEach(el=>{el.style.cursor='pointer';el.onclick=()=>parent.postMessage({type:'mod-select',category:Number(el.dataset.cat),value:Number(el.dataset.val)},location.origin);});
   }
   const cl=$("clue");
-  if(st.current_clue){cl.style.display="flex";cl.querySelector(".meta").textContent=st.current_clue.category+(st.round==="final"?"":" — $"+st.current_clue.value);cl.querySelector(".text").textContent=st.current_clue.clue;cl.querySelector(".ans").textContent="";}
-  else if(st.last_clue&&Date.now()-lastClose<6000){cl.style.display="flex";cl.querySelector(".meta").textContent=st.last_clue.category;cl.querySelector(".text").textContent=st.last_clue.clue;cl.querySelector(".ans").textContent=st.last_clue.answer;setTimeout(()=>st&&render(),6100);}
+  if(st.current_clue){cl.style.display="flex";cl.querySelector(".meta").textContent=st.current_clue.category+(st.round==="final"?"":" — $"+st.current_clue.value);cl.querySelector(".text").textContent=st.current_clue.clue;setImg(st.current_clue.image);cl.querySelector(".ans").textContent="";}
+  else if(st.last_clue&&Date.now()-lastClose<6000){cl.style.display="flex";cl.querySelector(".meta").textContent=st.last_clue.category;cl.querySelector(".text").textContent=st.last_clue.clue;setImg(st.last_clue.image);cl.querySelector(".ans").textContent=st.last_clue.answer;setTimeout(()=>st&&render(),6100);}
   else cl.style.display="none";
   const q=st.buzz_queue||[];
   $("tk").innerHTML=q.length?q.map(x=>'<span class="b '+x.status+'">'+x.position+". "+esc(x.team)+'</span>').join(" "):(st.current_clue?(st.buzzer.open?" buzzers open…":""):" —");

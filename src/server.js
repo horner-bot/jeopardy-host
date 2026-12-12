@@ -20,7 +20,7 @@ const games = new Games(db);
 
 const app = express();
 app.set("trust proxy", true);
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "6mb" }));
 
 const baseUrl = (req) => PUBLIC_URL || (req.protocol + "://" + req.get("host"));
 const bearer = (req) => (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
@@ -65,6 +65,24 @@ app.get("/games/:code/state", h((req) => {
   return st;
 }));
 app.get("/games/:code/me", h((req) => { const t = room(req).teamByToken(req.query.token || bearer(req)); if (!t) throw new GameError("unknown token", 404); return t; }));
+// Clue image. Only served once the clue is showing (current), was shown (used), or is the Final clue once revealed.
+app.get("/games/:code/clue/:id/image", (req, res) => { try {
+  const r = room(req);
+  const q = r.clueRow(Number(req.params.id));
+  if (!q || !q.image) { return res.status(404).json({ error: "no image" }); }
+  const isFinal = q.round === "final";
+  const fjShown = isFinal && r.round === "final" && r.fjPhase !== "fj_category";
+  const visible = isFinal ? fjShown : (q.id === r.currentClueId || !!q.used);
+  if (!visible) { return res.status(404).json({ error: "image not revealed yet" }); }
+  res.set("Cache-Control", "no-store");
+  const img = q.image;
+  if (/^https:\/\//i.test(img)) { res.redirect(302, img); return undefined; }
+  const m = /^data:(image\/[a-z+]+);base64,(.*)$/is.exec(img);
+  if (!m) { return res.status(404).json({ error: "bad image" }); }
+  res.set("Content-Type", m[1]).set("X-Content-Type-Options", "nosniff").set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+  res.send(Buffer.from(m[2], "base64"));
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
 app.get("/games/:code/qr.svg", async (req, res) => {
   try {
     const r = room(req);
@@ -110,7 +128,7 @@ app.post("/games/:code/reseed", h((req, res) => {
 
 // ---- MCP (Streamable HTTP, stateless) ----
 app.use((err, req, res, next) => {
-  if (err && (err.type === "entity.parse.failed" || err.type === "entity.too.large")) return res.status(err.type === "entity.too.large" ? 413 : 400).json({ error: err.type === "entity.too.large" ? "body too large (limit 1mb)" : "invalid JSON body" });
+  if (err && (err.type === "entity.parse.failed" || err.type === "entity.too.large")) return res.status(err.type === "entity.too.large" ? 413 : 400).json({ error: err.type === "entity.too.large" ? "body too large (limit 6mb)" : "invalid JSON body" });
   next(err);
 });
 const mcpAuth = (req, res, next) => (!HOST_TOKEN || bearer(req) === HOST_TOKEN) ? next() : res.status(401).json({ jsonrpc: "2.0", error: { code: -32001, message: "Unauthorized" }, id: null });

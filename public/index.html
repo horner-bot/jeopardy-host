@@ -41,6 +41,7 @@ input{font-size:1.6rem;padding:16px;border-radius:12px;border:0;width:100%}
 #fj .ok{color:#9f9}
 #fjbar{display:flex;justify-content:space-between;font-weight:700;background:#000a;padding:10px 14px;margin:-16px -16px 0}
 .gtitle{font-size:1.3rem;font-weight:800;color:#FFCC00;text-align:center;padding:6px 10px;overflow-wrap:anywhere}
+.clueimg{display:block;object-fit:contain;margin:1vh auto;max-width:100%;max-height:45vh;border-radius:8px;background:#0003}
 </style></head><body>
 <div id="home" class="screen">
   <h1>JEOPARDY!</h1>
@@ -65,7 +66,7 @@ input{font-size:1.6rem;padding:16px;border-radius:12px;border:0;width:100%}
   </div>
   <div id="fjcluebox" style="display:none">
     <div class="clock" id="fjclock"></div>
-    <div class="clue" id="fjclue"></div>
+    <img class="clueimg" id="fjimg" alt="" style="display:none"><div class="clue" id="fjclue"></div>
     <textarea id="fjanswer" placeholder="Your answer (what is…?)" maxlength="300"></textarea>
     <button id="fjanswersub" style="width:100%">SUBMIT ANSWER</button>
   </div>
@@ -189,7 +190,7 @@ function renderFJ(){
     $("fjnote").innerHTML=mine.wagered?'<span class="ok">✔ Wager submitted'+(fjMine.wager!==null?" ($"+fjMine.wager.toLocaleString()+")":"")+". You can change it until the clue is shown.</span>":"Enter your wager.";
   } else if(fj.phase==="fj_clue"){
     $("fjwagerbox").style.display="none"; $("fjcluebox").style.display="block";
-    $("fjclue").textContent=fj.clue||"";
+    $("fjclue").textContent=fj.clue||""; showFjImg(fj.image);
     const closed=fj.answers_closed;
     $("fjanswer").disabled=closed; $("fjanswersub").disabled=closed;
     const wag=fjMine.wager!==null?fjMine.wager:(mine.wager??0);
@@ -197,7 +198,7 @@ function renderFJ(){
     fjClock();
   } else {
     $("fjwagerbox").style.display="none"; $("fjcluebox").style.display="block";
-    $("fjclock").textContent=""; $("fjclue").textContent=fj.clue||"";
+    $("fjclock").textContent=""; $("fjclue").textContent=fj.clue||""; showFjImg(fj.image);
     $("fjanswer").disabled=true; $("fjanswersub").disabled=true;
     if(fj.phase==="fj_done"){ const w=(fj.winners||[]); $("fjnote").textContent=w.length?"Winner: "+w.join(" & ")+"!":"Final Jeopardy complete."; }
     else { const rv=fj.reveal||{}; $("fjnote").textContent=rv.team_id===me.team_id?"Your answer is being revealed on the TV!":"Answers closed. Watch the TV for the reveal."; }
@@ -226,6 +227,7 @@ $("fjanswersub").onclick=async()=>{
 function showTitle(n){ for(const id of ["gtitle","gtitle2"]){const el=$(id); if(!el) continue; el.textContent=n||""; el.style.display=n?"":"none";} if(n) document.title=n+" — Jeopardy!"; }
 const preCode=(location.pathname.split("/")[2]||"").toUpperCase();
 if(preCode) fetch("/games/"+preCode+"/state").then(r=>r.ok?r.json():null).then(s=>s&&showTitle(s.name)).catch(()=>{});
+function showFjImg(src){const im=$('fjimg'); if(!im) return; if(src){ if(im.getAttribute('src')!==src) im.setAttribute('src',src); im.style.display='block'; } else { im.style.display='none'; im.removeAttribute('src'); }}
 function render(){
   showTitle(st.name);
   if(st.fj){

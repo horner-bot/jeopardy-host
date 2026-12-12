@@ -2,6 +2,20 @@
 // Returns { ok: true, board } with a normalized copy, or { ok: false, errors: [...] }.
 const isStr = (s) => typeof s === "string" && s.trim().length > 0;
 
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const isImage = (x) => typeof x === "string" && !imageError(x);
+// Optional clue image: https:// URL or data:image/(png|jpeg|gif|webp|svg+xml);base64,... up to ~2 MB.
+function imageError(x) {
+  if (typeof x !== "string") return "must be a string (https URL or data:image/...;base64 URL)";
+  const t = x.trim();
+  if (/^https:\/\/[^\s"'<>]+$/i.test(t)) return t.length > 2048 ? "URL is too long" : null;
+  const m = /^data:image\/(png|jpeg|jpg|gif|webp|svg\+xml);base64,([A-Za-z0-9+\/=\s]+)$/i.exec(t);
+  if (!m) return "must be an https:// URL or a data:image/(png|jpeg|gif|webp|svg+xml);base64,... URL";
+  const bytes = Math.floor(m[2].replace(/\s/g, "").length * 3 / 4);
+  if (bytes > MAX_IMAGE_BYTES) return "is too large (" + Math.round(bytes / 1024) + " KB, max 2 MB)";
+  return null;
+}
+
 export function validateBoard(input) {
   const errors = [];
   let b = input;
@@ -27,12 +41,17 @@ export function validateBoard(input) {
       const clues = [];
       c.clues.forEach((row, j) => {
         const w = where + ".clues[" + j + "]";
-        if (!Array.isArray(row) || row.length !== 3) { errors.push(w + " must be [value, clue, response]"); return; }
+        if (!Array.isArray(row) || row.length < 3) { errors.push(w + " must be [value, clue, response]"); return; }
         const [v, clue, resp] = row;
         if (typeof v !== "number" || !Number.isFinite(v)) errors.push(w + "[0] value must be a number");
-        if (!isStr(clue)) errors.push(w + "[1] clue must be a non-empty string");
+        const img = row.length > 3 ? row[3] : undefined;
+        if (!(isStr(clue) || (typeof clue === "string" && isImage(img)))) errors.push(w + "[1] clue must be a non-empty string (may be empty only when the clue has an image)");
+        if (row.length > 4) errors.push(w + " has too many elements (max 4: [value, clue, response, image])");
+        if (img !== undefined && img !== null && img !== "") { const e = imageError(img); if (e) errors.push(w + "[3] image " + e); }
         if (!isStr(resp)) errors.push(w + "[2] response must be a non-empty string");
-        clues.push([v, typeof clue === "string" ? clue.trim() : clue, typeof resp === "string" ? resp.trim() : resp]);
+        const outRow = [v, typeof clue === "string" ? clue.trim() : clue, typeof resp === "string" ? resp.trim() : resp];
+        if (typeof img === "string" && img.trim()) outRow.push(img.trim());
+        clues.push(outRow);
       });
       out[round].push({ name: typeof c.name === "string" ? c.name.trim() : c.name, clues });
     });

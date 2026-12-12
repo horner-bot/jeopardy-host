@@ -96,6 +96,8 @@ body.focus.drawer-open #drawer{display:block}
  body.focus main>section #cans{white-space:normal;font-size:.85rem;margin:0}
  body.focus #drawer{top:52px;bottom:128px;width:min(340px,88vw)}
 }
+.clueimg{display:block;object-fit:contain;margin:1vh auto;max-width:92%;max-height:40vh;border-radius:8px;background:#0003}
+body.focus #clueimg{max-height:70px;margin:0}
 </style></head><body>
 <header>
   <div><span>GAME CODE</span> <span class="code" id="code"></span></div>
@@ -115,7 +117,7 @@ body.focus.drawer-open #drawer{display:block}
   <section>
     <div id="fjm"></div>
     <div id="board"></div>
-    <div id="clue"><div class="m" id="cmeta">No clue in play. Click a value to open it.</div><div class="t" id="ctext"></div><div class="a" id="cans"></div><button id="reveal">Tap to reveal answer</button>
+    <div id="clue"><div class="m" id="cmeta">No clue in play. Click a value to open it.</div><img class="clueimg" id="clueimg" alt="" style="display:none"><div class="t" id="ctext"></div><div class="a" id="cans"></div><button id="reveal">Tap to reveal answer</button>
       <div class="row"><button class="ok" id="right">✔ Correct</button><button class="bad" id="wrong">✘ Incorrect</button><button class="skip" id="skip">Skip / close</button><button class="gold" id="buzzer">Close buzzer</button>
       <input id="amt" type="number" placeholder="wager (optional)" style="width:150px;padding:8px;border-radius:8px;border:0"></div>
       <div id="err"></div>
@@ -160,7 +162,7 @@ function renderFJM(){
   const label={fj_category:"Category shown · wagers open",fj_clue:"Clue shown · answers",fj_reveal:"Reveal",fj_done:"Final standings"}[fj.phase]||fj.phase;
   const rv=fj.reveal||{};
   let h='<h2>FINAL JEOPARDY! — '+esc(label)+' <span id="fjclockm"></span></h2>';
-  h+='<div><b>Category:</b> '+esc(fj.category)+(fj.clue?' · <b>Clue:</b> '+esc(fj.clue):"")+(fj.answer?(ansShown?' · <b>Answer:</b> <span style="color:#9f9">'+esc(fj.answer)+'</span>':' · <button id="fjreveal">Tap to reveal answer</button>'):(fj.answer&&ansShown?'':''))+'</div>';
+  h+='<div><b>Category:</b> '+esc(fj.category)+(fj.clue?' · <b>Clue:</b> '+esc(fj.clue):"")+(fj.image?'<div><img class="clueimg" alt="" src="'+esc(fj.image)+'" style="max-height:30vh"></div>':"")+(fj.answer?(ansShown?' · <b>Answer:</b> <span style="color:#9f9">'+esc(fj.answer)+'</span>':' · <button id="fjreveal">Tap to reveal answer</button>'):(fj.answer&&ansShown?'':''))+'</div>';
   h+='<div class="row">';
   if(fj.phase==="fj_category") h+='<button class="gold" data-fj="show">Show clue + start 30s</button><button class="skip" data-fj="shownotimer">Show clue (no timer)</button>';
   if(fj.phase==="fj_clue") h+='<button class="gold" data-fj="timer">Start / restart 30s</button><button class="skip" data-fj="extend">+10s</button><button class="bad" data-fj="close">Close answers → reveal</button>';
@@ -236,7 +238,7 @@ function render(){
   $("board").querySelectorAll(".tile:not(.used):not(.current)").forEach(el=>el.onclick=()=>call("/clue/select",{category:Number(el.dataset.cat),value:el.dataset.val?Number(el.dataset.val):undefined}).catch(()=>{}));
   const c=st.current_clue;
   $("cmeta").textContent=c?c.category+(c.value?" · $"+c.value:"")+(st.buzzer.locked?" · LOCKOUT":st.buzzer.open?" · buzzers open":""):(st.last_clue?"Last: "+st.last_clue.category+" $"+st.last_clue.value+" closed":"No clue in play. Click a value to open it.");
-  $("ctext").textContent=c?c.clue:"";const ansText=c?c.answer:(st.last_clue&&!c?st.last_clue.answer:null);
+  $("ctext").textContent=c?c.clue:""; { const im=$("clueimg"), src=c?c.image:null; if(src){ if(im.getAttribute("src")!==src) im.setAttribute("src",src); im.style.display="block"; } else { im.style.display="none"; im.removeAttribute("src"); } }const ansText=c?c.answer:(st.last_clue&&!c?st.last_clue.answer:null);
   $("cans").textContent=ansText&&ansShown?"Answer: "+ansText:"";
   $("reveal").className=ansText?"show":"";
   $("reveal").textContent=ansShown?"Hide answer":"Tap to reveal answer";

@@ -136,6 +136,7 @@ export class Room {
     const id = this.currentClueId; if (!id) return null;
     const q = this.clueRow(id); if (!q) return null;
     const o = { id: q.id, round: q.round, category: q.category, value: q.value, clue: q.clue, status: this.meta("clue_status") || "open" };
+    if (q.image) o.image = "/games/" + this.code + "/clue/" + q.id + "/image";
     if (answers) o.answer = q.answer;
     return o;
   }
@@ -495,6 +496,7 @@ export class Room {
       phase,
       category: q ? q.category : null,
       clue: phase === "fj_category" ? null : (q ? q.clue : null),
+      image: phase === "fj_category" || !q || !q.image ? null : "/games/" + this.code + "/clue/" + q.id + "/image",
       answers_closed: phase === "fj_clue" ? this.fjAnswersClosed() : phase !== "fj_category",
       deadline: dl || null,
       remaining_ms: dl ? Math.max(0, dl - now) : null,
@@ -541,7 +543,7 @@ export class Room {
       active_team: this.activeBuzz(),
       teams: this.teams(),
       last_outcome: (() => { try { return JSON.parse(this.meta("last_outcome") || "null"); } catch { return null; } })(),
-      last_clue: last ? { category: last.category, value: last.value, clue: last.clue, answer: last.answer } : null,
+      last_clue: last ? { category: last.category, value: last.value, clue: last.clue, answer: last.answer, ...(last.image ? { image: "/games/" + this.code + "/clue/" + last.id + "/image" } : {}) } : null,
       server_time: now,
       fj: this.round === "final" ? this.fjPublic(answers) : null,
     };
