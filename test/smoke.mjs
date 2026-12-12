@@ -74,7 +74,7 @@ try {
   assert.ok(init.result.serverInfo);
   const names = (await mcp(2, "tools/list", {})).result.tools.map(t => t.name).sort();
   for (const n of ["reset_game","clone_game","set_alias","import_past_game"]) assert.ok(names.includes(n), "tool " + n);
-  assert.equal(names.length, 24);
+  assert.equal(names.length, 25);
   const mg = await tool("create_game", {});
   const mt = await tool("register_team", { game_code: mg.code, name: "Bots" });
   await assert.rejects(tool("select_clue", { game_code: mg.code, moderator_token: "nope", category: "Dad Jokes" }));
