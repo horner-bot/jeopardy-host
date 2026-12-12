@@ -48,7 +48,7 @@ npm test       # end-to-end smoke test on a temp DB
 }
 ```
 
-Rules (anything else is a `400` listing every problem`:
+Rules (anything else is a `400` listing every problem):
 - `jeopardy`, `double` and `final` are all required.
 - `jeopardy` and `double` have exactly 6 categories, each with exactly 5 clues.
 - `final` has exactly 1 category with exactly 1 clue.
