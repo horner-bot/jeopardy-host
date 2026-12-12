@@ -22,6 +22,11 @@ input{font-size:1.6rem;padding:16px;border-radius:12px;border:0;width:100%}
 #buzz.locked{background:#444}
 #msg{text-align:center;font-size:1.3rem;padding:0 12px 16px;min-height:2.6em}
 #leave{background:none;border:0;color:#fff8;font-size:.9rem;padding-bottom:10px}
+#mute{background:none;border:0;color:#fff;font-size:1.2rem;padding:0 4px}
+#fx{position:fixed;inset:0;pointer-events:none;opacity:0;z-index:50}
+#fx.on{opacity:.8;transition:none}
+#fx.off{opacity:0;transition:opacity .6s ease-out}
+#haplbl{position:absolute;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none}
 </style></head><body>
 <div id="home" class="screen">
   <h1>JEOPARDY!</h1>
@@ -32,8 +37,10 @@ input{font-size:1.6rem;padding:16px;border-radius:12px;border:0;width:100%}
   <div class="or">— or —</div>
   <button id="start" class="alt">Start a new game (be the moderator)</button>
 </div>
+<div id="fx"></div>
+<label id="haplbl" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label>
 <div id="buzzwrap">
-  <div id="bar"><span id="tname"></span><span id="tcode"></span><span id="tscore">$0</span></div>
+  <div id="bar"><span id="tname"></span><span id="tcode"></span><span id="tscore">$0</span><button id="mute" aria-label="mute sounds">🔔</button></div>
   <button id="buzz" class="locked">WAIT</button>
   <div id="msg">Waiting for a clue…</div>
   <button id="leave">leave this game</button>
@@ -42,7 +49,7 @@ input{font-size:1.6rem;padding:16px;border-radius:12px;border:0;width:100%}
 const $=id=>document.getElementById(id);
 const pathCode=(location.pathname.match(/^\/join\/([A-Za-z]+)/)||[])[1];
 let code=(pathCode||new URLSearchParams(location.search).get("code")||"").toUpperCase();
-let me=null, ws, st=null;
+let me=null, ws, st=null, prev=null;
 const key=c=>"jeopardy_team_"+c;
 async function api(p,b){const r=await fetch(p,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b||{})});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j;}
 $("code").value=code;
@@ -59,6 +66,57 @@ $("start").onclick=async()=>{
   catch(e){$("err").textContent=e.message;}
 };
 $("leave").onclick=()=>{if(confirm("Leave this game on this phone?")){localStorage.removeItem(key(code));location.href="/";}};
+// ---- alerts: sound, flash, vibration ----
+let actx=null, muted=localStorage.getItem("jeopardy_muted")==="1";
+function unlockAudio(){
+  try{ if(navigator.audioSession) navigator.audioSession.type="playback"; }catch(e){}
+  try{
+    if(!actx){const AC=window.AudioContext||window.webkitAudioContext; if(AC) actx=new AC();}
+    if(actx&&actx.state!=="running") actx.resume().catch(()=>{});
+  }catch(e){}
+}
+document.addEventListener("pointerdown",unlockAudio,true);
+document.addEventListener("touchend",unlockAudio,true);
+document.addEventListener("keydown",unlockAudio,true);
+function tone(freq,at,dur,type="sine",vol=0.25,to=null){
+  const o=actx.createOscillator(),g=actx.createGain(),t=actx.currentTime+at;
+  o.type=type;o.frequency.setValueAtTime(freq,t); if(to)o.frequency.exponentialRampToValueAtTime(to,t+dur);
+  g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+0.01);g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(g).connect(actx.destination);o.start(t);o.stop(t+dur+0.02);
+}
+const SOUNDS={
+  open(){tone(1568,0,.18,"triangle",.3);tone(2093,0.08,.35,"sine",.25);},
+  up(){tone(660,0,.14,"square",.18);tone(880,0.13,.14,"square",.18);tone(1320,0.26,.3,"square",.2);},
+  wrong(){tone(160,0,.45,"sawtooth",.3,90);tone(110,0.1,.4,"square",.15);},
+  correct(){[523,659,784,1047].forEach((f,i)=>tone(f,i*.09,.28,"triangle",.25));},
+};
+function sound(kind){ if(muted||!actx) return; unlockAudio(); try{SOUNDS[kind]();}catch(e){} }
+const FX={open:"#ff2020",up:"#00c853",wrong:"#777",correct:"#FFCC00"};
+let fxTimer=null;
+function flashFx(kind){
+  const f=$("fx"); f.style.background=FX[kind]; f.dataset.kind=kind; f.dataset.count=String(Number(f.dataset.count||0)+1);
+  f.className="on"; clearTimeout(fxTimer);
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{f.className="off";}));
+  fxTimer=setTimeout(()=>{f.className="";},700);
+}
+function vibrate(p){ try{ if(navigator.vibrate) navigator.vibrate(p); }catch(e){} }
+function iosHaptic(){ if(navigator.vibrate) return; try{ $("haplbl").click(); }catch(e){} }
+function renderMute(){ $("mute").textContent=muted?"🔕":"🔔"; $("mute").setAttribute("aria-pressed",String(muted)); }
+$("mute").onclick=()=>{muted=!muted;localStorage.setItem("jeopardy_muted",muted?"1":"0");renderMute();if(!muted)sound("open");};
+renderMute();
+// Compare previous and new state; fire each alert once per transition.
+function alerts(prev,st){
+  if(!prev||!me) return;
+  const mineOf=s=>(s.buzz_queue||[]).find(x=>x.team_id===me.team_id);
+  const pm=mineOf(prev), nm=mineOf(st);
+  const clue=st.current_clue&&st.current_clue.id, pclue=prev.current_clue&&prev.current_clue.id;
+  if(clue&&st.buzzer.open&&(clue!==pclue||!prev.buzzer.open)&&!nm){ sound("open"); flashFx("open"); vibrate(80); }
+  if(nm&&nm.status==="active"&&!(pm&&pm.status==="active"&&pclue===clue)){ sound("up"); flashFx("up"); vibrate([200,100,200]); }
+  if(nm&&nm.status==="wrong"&&!(pm&&pm.status==="wrong")){ sound("wrong"); flashFx("wrong"); vibrate([300]); }
+  if(nm&&nm.status==="correct"&&!(pm&&pm.status==="correct")){ sound("correct"); flashFx("correct"); vibrate([80,60,80,60,200]); }
+}
+window.__alerts={state:()=>actx?actx.state:"none",fx:()=>({kind:$("fx").dataset.kind||null,count:Number($("fx").dataset.count||0)})};
+
 async function show(){
   if(!me&&code)me=JSON.parse(localStorage.getItem(key(code))||"null");
   if(me){const r=await fetch("/games/"+code+"/me?token="+encodeURIComponent(me.token));if(!r.ok){localStorage.removeItem(key(code));me=null;}}
@@ -67,7 +125,7 @@ async function show(){
 }
 function connect(){
   ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws?game="+code);
-  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==="state"){st=m.state;render();}};
+  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==="state"){const p=st;st=m.state;alerts(p,st);render();}};
   ws.onclose=ev=>{if(ev.code!==4404)setTimeout(connect,1000);};
 }
 function flash(t){$("msg").textContent=t;}
@@ -86,7 +144,7 @@ function render(){
   else{b.className="locked";b.textContent="WAIT";flash("Buzzer closed");}
 }
 $("buzz").addEventListener("pointerdown",async e=>{e.preventDefault();if(!me||!st||!st.buzzer.open)return;
-  if(navigator.vibrate)navigator.vibrate(60);
+  if(navigator.vibrate)navigator.vibrate(60); else iosHaptic();
   try{const r=await api("/games/"+code+"/buzz",{token:me.token});flash(r.position===1?"First in!":"Buzzed: #"+r.position);}catch(err){flash(err.message);}});
 show();
 </script></body></html>
