@@ -69,7 +69,11 @@ html,body{height:100vh;height:100dvh}
 .clueimg{;object-fit:contain;margin:1vh auto;max-width:92%;max-height:100%;min-height:0;flex:0 1 auto;border-radius:8px;background:#0003}
 .tile.ddmark{box-shadow:inset 0 0 0 .35vh rgba(255,204,0,.55)}
 .clueimg{display:blockmax-height:68vh}
-</style></head><body>
+</style><style>.clueimg.broken{display:none!important}.imgnote{text-align:center;opacity:.7;font-size:.9em;font-style:italic;margin:.5vh 0}.clueimg[style*="display: none"]+.imgnote{display:none}</style>
+<script>/* imported past games hotlink j-archive.com pictures, many of which no longer exist: show a note instead of a broken icon */(function(){function note(i,on){var n=i.nextElementSibling,has=n&&n.classList&&n.classList.contains("imgnote");if(on&&!has){n=document.createElement("div");n.className="imgnote";n.textContent="(picture unavailable)";i.parentNode.insertBefore(n,i.nextSibling);}else if(!on&&has)n.remove();}
+document.addEventListener("error",function(e){var i=e.target;if(i&&i.tagName==="IMG"&&i.classList.contains("clueimg")){i.classList.add("broken");note(i,true);}},true);
+document.addEventListener("load",function(e){var i=e.target;if(i&&i.tagName==="IMG"&&i.classList.contains("clueimg")){i.classList.remove("broken");note(i,false);}},true);})();</script>
+</head><body>
 <div id="app">
   <div id="top"><div id="round">JEOPARDY!</div><div id="gtitle" style="display:none;color:#FFCC00;font-size:2.8vh;font-weight:800;max-width:40vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div><div id="joininfo">JOIN: <span id="jurl"></span> · CODE <b id="jcode"></b></div><div id="status">connecting…</div><button id="mute" aria-label="mute sounds">🔔</button><img id="qr" alt=""></div>
   <div id="board"></div>

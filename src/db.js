@@ -66,7 +66,7 @@ export function seedGame(db, gameId, { wipeTeams = false, seed = SEED } = {}) {
     if (wipeTeams) db.prepare("DELETE FROM teams WHERE game_id=?").run(gameId);
     else db.prepare("UPDATE teams SET score=0 WHERE game_id=?").run(gameId);
     const insCat = db.prepare("INSERT INTO categories (game_id, round, position, name) VALUES (?,?,?,?)");
-    const insClue = db.prepare("INSERT INTO clues (category_id, value, clue, answer, image, daily_double) VALUES (?,?,?,?,?,?)");
+    const insClue = db.prepare("INSERT INTO clues (category_id, value, clue, answer, image, daily_double, used) VALUES (?,?,?,?,?,?,?)");
     for (const [round, cats] of Object.entries(seed)) {
       cats.forEach((c, i) => {
         const { lastInsertRowid } = insCat.run(gameId, round, i, c.name);
@@ -74,7 +74,8 @@ export function seedGame(db, gameId, { wipeTeams = false, seed = SEED } = {}) {
           const [v, clue, ans] = row;
           const image = row.length > 3 && typeof row[3] === "string" ? row[3] : null;
           const pinned = row.length > 4 && row[4] === true;
-          insClue.run(Number(lastInsertRowid), v, clue ?? "", ans, image || null, pinned ? 2 : 0);
+          const used = row.length > 5 && row[5] === true && round !== "final"; // pre-marked played (e.g. clue never revealed on air)
+          insClue.run(Number(lastInsertRowid), v, clue ?? "", ans, image || null, pinned ? 2 : 0, used ? 1 : 0);
         }
       });
     }

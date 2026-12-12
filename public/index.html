@@ -12,6 +12,12 @@ input{font-size:1.6rem;padding:16px;border-radius:12px;border:0;width:100%}
 .big{font-size:1.7rem;padding:20px;border-radius:12px;border:0;background:#FFCC00;color:#000;font-weight:800}
 .alt{background:transparent;border:3px solid #FFCC00;color:#FFCC00;font-size:1.2rem;padding:14px}
 .or{text-align:center;opacity:.7}
+#home.past{justify-content:flex-start;overflow:auto}
+#pastPanel{display:flex;flex-direction:column;gap:10px}
+.pastrow{display:flex;gap:8px}.pastrow input{flex:1;min-width:0;font-size:1.2rem;padding:12px}.pastrow button{flex:none;padding:10px 16px}
+#pastPanel .alt{font-size:1.1rem;padding:12px}
+.pastnote{text-align:center;font-size:.85rem;opacity:.7}
+#pastPanel.busy button{opacity:.5;pointer-events:none}
 .err{color:#ffb3b3;text-align:center;min-height:1.4em}
 #buzzwrap{display:none;flex-direction:column;height:100%}
 #bar{padding:10px 14px;display:flex;justify-content:space-between;font-weight:700;background:#000a}
@@ -43,7 +49,11 @@ input{font-size:1.6rem;padding:16px;border-radius:12px;border:0;width:100%}
 .gtitle{font-size:1.3rem;font-weight:800;color:#FFCC00;text-align:center;padding:6px 10px;overflow-wrap:anywhere}
 .clueimg{display:block;object-fit:contain;margin:1vh auto;max-width:100%;max-height:45vh;border-radius:8px;background:#0003}
 #buzz.ddsplash{background:#060CE9;color:#FFCC00;font-size:2.6rem;border:6px solid #FFCC00}
-</style></head><body>
+</style><style>.clueimg.broken{display:none!important}.imgnote{text-align:center;opacity:.7;font-size:.9em;font-style:italic;margin:.5vh 0}.clueimg[style*="display: none"]+.imgnote{display:none}</style>
+<script>/* imported past games hotlink j-archive.com pictures, many of which no longer exist: show a note instead of a broken icon */(function(){function note(i,on){var n=i.nextElementSibling,has=n&&n.classList&&n.classList.contains("imgnote");if(on&&!has){n=document.createElement("div");n.className="imgnote";n.textContent="(picture unavailable)";i.parentNode.insertBefore(n,i.nextSibling);}else if(!on&&has)n.remove();}
+document.addEventListener("error",function(e){var i=e.target;if(i&&i.tagName==="IMG"&&i.classList.contains("clueimg")){i.classList.add("broken");note(i,true);}},true);
+document.addEventListener("load",function(e){var i=e.target;if(i&&i.tagName==="IMG"&&i.classList.contains("clueimg")){i.classList.remove("broken");note(i,false);}},true);})();</script>
+</head><body>
 <div id="home" class="screen">
   <h1>JEOPARDY!</h1>
   <div id="gtitle" class="gtitle" style="display:none"></div>
@@ -53,6 +63,14 @@ input{font-size:1.6rem;padding:16px;border-radius:12px;border:0;width:100%}
   <div id="err" class="err"></div>
   <div class="or">— or —</div>
   <button id="start" class="alt">Start a new game (be the moderator)</button>
+  <button id="pastToggle" class="alt" aria-expanded="false" aria-controls="pastPanel">📺 Past game (real aired show from J! Archive)</button>
+  <div id="pastPanel" style="display:none">
+    <div class="pastrow"><input id="pastId" inputmode="numeric" pattern="[0-9]*" placeholder="J! Archive game id" autocomplete="off"><button id="pastGo" class="alt">Load</button></div>
+    <div class="pastrow"><input id="pastDate" type="date" min="1984-09-10" aria-label="Air date"><button id="pastDateGo" class="alt">Load date</button></div>
+    <button id="pastRandom" class="alt">🎲 Random game</button>
+    <div id="pastMsg" class="err" aria-live="polite"></div>
+    <div class="pastnote">Real clues, real Daily Doubles. Opens the moderator screen for a new room.</div>
+  </div>
 </div>
 <div id="fx"></div>
 <label id="haplbl" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label>
@@ -100,6 +118,18 @@ $("start").onclick=async()=>{
   try{const g=await api("/game/create");location.href="/mod/"+g.code;}
   catch(e){$("err").textContent=e.message;}
 };
+// ---- past game: import a real aired J! Archive game, then open its moderator page ----
+$("pastToggle").onclick=()=>{const p=$("pastPanel"),on=p.style.display==="none";p.style.display=on?"flex":"none";$("home").classList.toggle("past",on);$("pastToggle").setAttribute("aria-expanded",on);if(on)$("pastId").focus();};
+async function pastImport(body,what){
+  const p=$("pastPanel"),m=$("pastMsg"); if(p.classList.contains("busy"))return;
+  p.classList.add("busy"); m.style.color="#fff"; m.textContent="Fetching "+what+" from J! Archive… (a few seconds)";
+  try{const g=await api("/api/games/past",body);m.textContent="Loaded "+(g.name||"game")+" → opening moderator…";location.href="/mod/"+g.code;}
+  catch(e){m.style.color="";m.textContent=e.message;p.classList.remove("busy");}
+}
+$("pastGo").onclick=()=>{const v=$("pastId").value.trim();if(!v){$("pastMsg").style.color="";$("pastMsg").textContent="Enter a J! Archive game id, or use the date or random buttons.";return;}pastImport({game_id:v},"game "+v);};
+$("pastId").onkeydown=e=>{if(e.key==="Enter")$("pastGo").click()};
+$("pastDateGo").onclick=()=>{const v=$("pastDate").value.trim();if(!v){$("pastMsg").style.color="";$("pastMsg").textContent="Pick an air date first.";return;}pastImport({date:v},"the "+v+" show");};
+$("pastRandom").onclick=()=>pastImport({random:true},"a random game");
 let leaveArmed=null;
 $("leave").onclick=()=>{
   if(!leaveArmed){ const b=$("leave"), t=b.textContent; b.textContent="Tap again to confirm leaving"; leaveArmed=setTimeout(()=>{leaveArmed=null;b.textContent=t;},4000); return; }

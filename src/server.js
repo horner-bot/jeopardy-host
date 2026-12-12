@@ -8,6 +8,7 @@ import QRCode from "qrcode";
 import { openDb } from "./db.js";
 import { Games, GameError } from "./game.js";
 import { mcpHandler, TOOL_NAMES } from "./mcp.js";
+import { importPastGame, fetchPastGame } from "./jarchive.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUB = path.join(__dirname, "..", "public");
@@ -49,6 +50,15 @@ app.post("/api/games", h((req, res) => {
   const g = games.create({ seed: v.board }); const b = baseUrl(req);
   res.status(201);
   return { ...g, urls: { join: b + "/join/" + g.code, tv: b + "/tv/" + g.code, moderator: b + "/mod/" + g.code, mcp: b + "/mcp" } };
+}));
+// Pick a past game: import a real aired game from J! Archive (by game id, air date, or random) and create a room.
+// Body: {game_id | date: "YYYY-MM-DD" | random: true, dry_run?: true}. dry_run returns the converted board without creating a room.
+app.post("/api/games/past", h(async (req, res) => {
+  const b = req.body || {};
+  if (b.dry_run === true) { const pg = await fetchPastGame(b); return { dry_run: true, name: pg.title, source: { game_id: pg.gameId, show: pg.show, air_date: pg.airDate, cached: pg.cached }, stats: pg.stats, board: pg.board }; }
+  const out = await importPastGame(games, b, { publicUrl: baseUrl(req) });
+  res.status(201);
+  return out;
 }));
 app.get("/games/:code", h((req) => { const r = room(req); return { game_code: r.code, name: r.meta("title"), round: r.round, teams: r.teams().length }; }));
 

@@ -142,6 +142,42 @@ Stateless Streamable HTTP at `POST https://mieweb-jeopardy-host-main.os.mieweb.o
 
 The Grok host can create its own game, or moderate a game started from the web UI if it is given that game's moderator token (the browser keeps it in `localStorage["jeopardy_mod_<CODE>"]`).
 
+## Past games (import a real aired show from J! Archive)
+
+Home page → **Past game** → enter a J! Archive game id, pick an air date, or tap **Random game**. The server fetches the
+game page from j-archive.com, converts it to the board JSON above, creates a room the same way `POST /api/games` does and
+the browser goes straight to `/mod/<CODE>`.
+
+```bash
+curl -XPOST $U/api/games/past -H 'content-type: application/json' -d '{"game_id": 7000}'          # showgame.php?game_id=7000
+curl -XPOST $U/api/games/past -H 'content-type: application/json' -d '{"date": "2019-05-14"}'      # air date
+curl -XPOST $U/api/games/past -H 'content-type: application/json' -d '{"random": true}'            # random regular-season game
+curl -XPOST $U/api/games/past -H 'content-type: application/json' -d '{"game_id": 7000, "dry_run": true}'  # just return the converted board
+```
+
+Response (201): `{code, name, urls:{join,tv,moderator,mcp}, source:{game_id, show, air_date, url, cached}, stats}`.
+MCP tool: `import_past_game {game_id? | date? | random?}`. Errors are plain JSON `{error}` (404 unknown id / no show on that
+date, with the nearest air date suggested; 422 board isn't a standard 6x5 + Final; 429/502 J! Archive trouble).
+
+Conversion rules:
+
+- **Values** are set by row: Jeopardy! round $200-$1000, Double Jeopardy! round $400-$2000 (games before Nov 2001 showed
+  $100-$500 / $200-$1000, and Daily Double tiles show the wager rather than the row value).
+- **Daily Doubles** are the aired ones, pinned (`daily_double: true`, 1 in round 1, 2 in Double Jeopardy).
+- **Never-revealed clues** (time ran out): the tile gets the placeholder clue "(This clue was never revealed on the air...)" with
+  the response "Moderator's call" and is pre-marked *used* (a board clue row can carry `"used": true`, or a 6th array
+  element `true`), so it shows as already played, like on the show. Tap the tile on the mod board to reopen it.
+- **Final Jeopardy** response is `Who is ...?` / `What is ...?` (taken from a correct contestant response when there is one, else guessed from the clue).
+- **Pictures**: the first picture link in a clue becomes the clue `image` (hotlinked from j-archive.com; many old pictures are
+  gone, in which case TV/mod/phones show "(picture unavailable)"). Audio/video clues can't play here, so a note is appended
+  and the moderator reads them. Category comments/notes from the show are not imported. HTML is stripped.
+- Title: `Jeopardy! Show #8123 (2019-05-14)`.
+
+Fetching is polite: one page per import (date/random lookups also use a cached season list + season page), a descriptive
+User-Agent, requests spaced >= 1.5 s, at most 20 per minute. Converted boards and season lists are cached on disk in
+`$JARCHIVE_CACHE` (default: `jarchive-cache/` next to `DB_PATH`), so repeat imports make no request at all.
+Clues remain the property of Jeopardy Productions: use this for private games, not public ones.
+
 ## Reset / reseed
 ```sh
 npm run reseed -- ABCD               # reload one game's board, zero scores, keep teams

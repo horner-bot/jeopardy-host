@@ -12,7 +12,8 @@
     "start": "node src/server.js",
     "reseed": "node scripts/reseed.js",
     "reseed:all": "node scripts/reseed.js --wipe-teams",
-    "test": "node test/smoke.mjs"
+    "test": "node test/smoke.mjs",
+    "test:jarchive": "node test/jarchive.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

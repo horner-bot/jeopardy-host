@@ -2,6 +2,7 @@ import { validateBoard } from "./board-validate.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
+import { importPastGame } from "./jarchive.js";
 
 const json = (obj) => ({ content: [{ type: "text", text: JSON.stringify(obj, null, 2) }] });
 const wrap = (fn) => async (args) => {
@@ -9,7 +10,7 @@ const wrap = (fn) => async (args) => {
   catch (e) { return { isError: true, content: [{ type: "text", text: "Error: " + e.message }] }; }
 };
 
-export const TOOL_NAMES = ["create_game", "get_board", "select_clue", "buzz", "resolve_clue", "score", "advance_round", "get_state", "register_team", "set_buzzer", "submit_wager", "submit_answer", "fj_show_clue", "fj_timer", "fj_close", "fj_reveal_next", "fj_judge", "round_back", "reopen_clue", "set_dd_wager"];
+export const TOOL_NAMES = ["create_game", "get_board", "select_clue", "buzz", "resolve_clue", "score", "advance_round", "get_state", "register_team", "set_buzzer", "submit_wager", "submit_answer", "fj_show_clue", "fj_timer", "fj_close", "fj_reveal_next", "fj_judge", "round_back", "reopen_clue", "set_dd_wager", "import_past_game"];
 
 // MCP tools wrap the same Games/Room methods the REST layer uses.
 export function buildMcpServer(games, { publicUrl } = {}) {
@@ -29,6 +30,11 @@ export function buildMcpServer(games, { publicUrl } = {}) {
     const base = publicUrl || "";
     return { ...g, urls: { join: base + "/join/" + g.code, tv: base + "/tv/" + g.code, moderator: base + "/mod/" + g.code } };
   }));
+
+  server.registerTool("import_past_game", {
+    description: "Pick a past game: import a real aired Jeopardy! game from J! Archive (j-archive.com) and create a new room from it. Give exactly one of game_id (J! Archive's showgame.php?game_id=N), date (YYYY-MM-DD air date), or random=true. Real Daily Doubles are pinned, values are normalized to $200-$1000 / $400-$2000, and clues never revealed on air become pre-played placeholder tiles. Returns code, urls and the game's title.",
+    inputSchema: { game_id: z.number().int().positive().optional().describe("J! Archive game id (the N in showgame.php?game_id=N)"), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Air date YYYY-MM-DD"), random: z.boolean().optional().describe("Pick a random regular-season game") },
+  }, wrap(({ game_id, date, random }) => importPastGame(games, { game_id, date, random }, { publicUrl: publicUrl || "" })));
 
   server.registerTool("get_board", {
     description: "A game's board for the current (or given) round: categories, values, used flags. With a valid moderator_token it also includes clue text and correct responses.",
