@@ -113,7 +113,9 @@ function alerts(prev,st){
   if(clue&&st.buzzer.open&&(clue!==pclue||!prev.buzzer.open)&&!nm){ sound("open"); flashFx("open"); vibrate(80); }
   if(nm&&nm.status==="active"&&!(pm&&pm.status==="active"&&pclue===clue)){ sound("up"); flashFx("up"); vibrate([200,100,200]); }
   if(nm&&nm.status==="wrong"&&!(pm&&pm.status==="wrong")){ sound("wrong"); flashFx("wrong"); vibrate([300]); }
-  if(nm&&nm.status==="correct"&&!(pm&&pm.status==="correct")){ sound("correct"); flashFx("correct"); vibrate([80,60,80,60,200]); }
+  const oc=st.last_outcome, po=prev.last_outcome;
+  const won=o=>o&&o.result==="correct"&&o.team_id===me.team_id;
+  if((nm&&nm.status==="correct"&&!(pm&&pm.status==="correct"))||(won(oc)&&!(won(po)&&po.clue_id===oc.clue_id))){ sound("correct"); flashFx("correct"); vibrate([80,60,80,60,200]); }
 }
 window.__alerts={state:()=>actx?actx.state:"none",fx:()=>({kind:$("fx").dataset.kind||null,count:Number($("fx").dataset.count||0)})};
 

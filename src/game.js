@@ -165,6 +165,7 @@ export class Room {
     this.setMeta("clue_status", "open");
     this.setMeta("lock_until", null);
     this.db.prepare("DELETE FROM buzzes WHERE clue_id=?").run(q.id);
+    this.setMeta("last_outcome", null);
     this.changed("clue_selected", { clue_id: q.id });
     return this.currentClue();
   }
@@ -234,6 +235,7 @@ export class Room {
     if (result === "correct") {
       this.applyScore(teamRow.id, value, "correct", clueId);
       this.db.prepare("UPDATE buzzes SET status='correct' WHERE clue_id=? AND team_id=?").run(clueId, teamRow.id);
+      this.setMeta("last_outcome", JSON.stringify({ clue_id: clueId, team_id: teamRow.id, result: "correct", ts: Date.now() }));
       if (q.round === "final") {
         this.changed("resolved", { result, team_id: teamRow.id });
         return { result, team_id: teamRow.id, team: teamRow.name, delta: value, clue_closed: false, next: null };
@@ -318,6 +320,7 @@ export class Room {
       buzz_queue: this.buzzQueue(),
       active_team: this.activeBuzz(),
       teams: this.teams(),
+      last_outcome: (() => { try { return JSON.parse(this.meta("last_outcome") || "null"); } catch { return null; } })(),
       last_clue: last ? { category: last.category, value: last.value, clue: last.clue, answer: last.answer } : null,
       server_time: now,
     };
