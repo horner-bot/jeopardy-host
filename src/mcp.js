@@ -8,7 +8,7 @@ const wrap = (fn) => async (args) => {
   catch (e) { return { isError: true, content: [{ type: "text", text: "Error: " + e.message }] }; }
 };
 
-export const TOOL_NAMES = ["create_game", "get_board", "select_clue", "buzz", "resolve_clue", "score", "advance_round", "get_state", "register_team"];
+export const TOOL_NAMES = ["create_game", "get_board", "select_clue", "buzz", "resolve_clue", "score", "advance_round", "get_state", "register_team", "submit_wager", "submit_answer", "fj_show_clue", "fj_timer", "fj_close", "fj_reveal_next", "fj_judge"];
 
 // MCP tools wrap the same Games/Room methods the REST layer uses.
 export function buildMcpServer(games, { publicUrl } = {}) {
@@ -63,7 +63,7 @@ export function buildMcpServer(games, { publicUrl } = {}) {
   }, wrap(({ game_code, moderator_token }) => mod(game_code, moderator_token).advanceRound()));
 
   server.registerTool("get_state", {
-    description: "Full snapshot of a game: round, board, current clue, buzzer/lockout, buzz queue, active team, scores. With moderator_token, includes clue text and correct responses.",
+    description: "Full snapshot of a game: round, board, current clue, buzzer/lockout, buzz queue, active team, scores, and fj (Final Jeopardy phase fj_category/fj_clue/fj_reveal/fj_done, timer, per-team wagered/answered flags). With moderator_token, includes clue text, correct responses, and hidden FJ wagers/answers.",
     inputSchema: { game_code, moderator_token: moderator_token.optional() },
   }, wrap(({ game_code, moderator_token }) => { const r = games.get(game_code); return r.state({ answers: r.isModerator(moderator_token) }); }));
 
@@ -71,6 +71,37 @@ export function buildMcpServer(games, { publicUrl } = {}) {
     description: "Join a game as a team. Returns team_id and the team's session token.",
     inputSchema: { game_code, name: z.string().min(1).max(40) },
   }, wrap(({ game_code, name }) => games.get(game_code).registerTeam(name)));
+
+
+  const team_token = z.string().describe("The team's session token (from register_team)");
+  server.registerTool("submit_wager", {
+    description: "Final Jeopardy: submit/replace a team's wager during fj_category. Capped at 0..max(score,0); teams at $0 or below wager 0.",
+    inputSchema: { game_code, token: team_token, wager: z.number().int().min(0) },
+  }, wrap(({ game_code, token, wager }) => games.get(game_code).submitWager({ token, wager })));
+  server.registerTool("submit_answer", {
+    description: "Final Jeopardy: submit/replace a team's written answer during fj_clue until answers close.",
+    inputSchema: { game_code, token: team_token, answer: z.string().min(1).max(300) },
+  }, wrap(({ game_code, token, answer }) => games.get(game_code).submitAnswer({ token, answer })));
+  server.registerTool("fj_show_clue", {
+    description: "Moderator, Final Jeopardy: lock wagers and show the clue (fj_clue). Starts a countdown (default 30 s; seconds: 0 = no timer).",
+    inputSchema: { game_code, moderator_token, seconds: z.number().int().min(0).optional() },
+  }, wrap(({ game_code, moderator_token, seconds }) => mod(game_code, moderator_token).fjShowClue({ seconds })));
+  server.registerTool("fj_timer", {
+    description: "Moderator, Final Jeopardy: (re)start the answer countdown (default 30 s) or, with extend=true, add seconds (default 10) and reopen answers.",
+    inputSchema: { game_code, moderator_token, seconds: z.number().int().min(1).optional(), extend: z.boolean().optional() },
+  }, wrap(({ game_code, moderator_token, seconds, extend }) => mod(game_code, moderator_token).fjTimer({ seconds, extend })));
+  server.registerTool("fj_close", {
+    description: "Moderator, Final Jeopardy: close answers and begin the reveal (fj_reveal), lowest score first.",
+    inputSchema: { game_code, moderator_token },
+  }, wrap(({ game_code, moderator_token }) => mod(game_code, moderator_token).fjClose()));
+  server.registerTool("fj_reveal_next", {
+    description: "Moderator, Final Jeopardy reveal: next step for the current team (answer -> wager -> [judge] -> new score), then the next team; after the last team shows final standings.",
+    inputSchema: { game_code, moderator_token },
+  }, wrap(({ game_code, moderator_token }) => mod(game_code, moderator_token).fjRevealNext()));
+  server.registerTool("fj_judge", {
+    description: "Moderator, Final Jeopardy: mark a team correct/incorrect; applies +/- that team's wager. team defaults to the team currently being revealed.",
+    inputSchema: { game_code, moderator_token, result: z.enum(["correct", "incorrect"]), team: team.optional() },
+  }, wrap(({ game_code, moderator_token, result, team }) => mod(game_code, moderator_token).fjJudge({ team, result })));
 
   return server;
 }

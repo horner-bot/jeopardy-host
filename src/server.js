@@ -49,7 +49,12 @@ app.post("/games/:code/join", h((req) => room(req).registerTeam(req.body?.name ?
 app.get("/games/:code/board", h((req) => { const r = room(req); return r.board({ round: req.query.round || undefined, answers: r.isModerator(modToken(req)) }); }));
 app.post("/games/:code/buzz", h((req) => room(req).buzz({ token: req.body?.token || bearer(req) })));
 app.get("/games/:code/buzz/queue", h((req) => { const r = room(req); return { game_code: r.code, clue_id: r.currentClueId, queue: r.buzzQueue() }; }));
-app.get("/games/:code/state", h((req) => { const r = room(req); return r.state({ answers: r.isModerator(modToken(req)) }); }));
+app.get("/games/:code/state", h((req) => {
+  const r = room(req); const st = r.state({ answers: r.isModerator(modToken(req)) });
+  const tok = req.query.token; const t = tok ? r.teamByToken(tok) : null;
+  if (t && st.fj && !r.isModerator(modToken(req))) st.fj = r.fjPublic(false, t.id);
+  return st;
+}));
 app.get("/games/:code/me", h((req) => { const t = room(req).teamByToken(req.query.token || bearer(req)); if (!t) throw new GameError("unknown token", 404); return t; }));
 app.get("/games/:code/qr.svg", async (req, res) => {
   try {
@@ -68,6 +73,22 @@ app.post("/games/:code/clue/resolve", h((req) => {
   return modRoom(req).resolveClue({ result, amount: b.amount, team: b.team ?? b.team_id });
 }));
 app.post("/games/:code/round/advance", h((req) => modRoom(req).advanceRound()));
+// ---- Final Jeopardy ----
+app.get("/games/:code/fj/me", h((req) => {
+  const r = room(req); const t = r.teamByToken(req.query.token || bearer(req));
+  if (!t) throw new GameError("unknown token", 404);
+  const fj = r.round === "final" ? r.fjPublic(false, t.id) : null;
+  const mine = fj ? fj.teams.find(x => x.team_id === t.id) : null;
+  return { team: r.resolveTeam(t.id), phase: fj ? fj.phase : null, wager: mine ? mine.wager ?? null : null, answer: mine ? mine.answer ?? null : null, max_wager: Math.max(t.score, 0) };
+}));
+app.post("/games/:code/fj/wager", h((req) => room(req).submitWager({ token: req.body?.token || bearer(req), wager: req.body?.wager })));
+app.post("/games/:code/fj/answer", h((req) => room(req).submitAnswer({ token: req.body?.token || bearer(req), answer: req.body?.answer })));
+app.post("/games/:code/fj/show_clue", h((req) => modRoom(req).fjShowClue({ seconds: req.body?.seconds })));
+app.post("/games/:code/fj/timer", h((req) => modRoom(req).fjTimer({ seconds: req.body?.seconds, extend: !!req.body?.extend })));
+app.post("/games/:code/fj/close", h((req) => modRoom(req).fjClose()));
+app.post("/games/:code/fj/reveal_next", h((req) => modRoom(req).fjRevealNext()));
+app.post("/games/:code/fj/judge", h((req) => { const b = req.body || {}; const result = b.result ?? (b.correct === true ? "correct" : b.correct === false ? "incorrect" : undefined); return modRoom(req).fjJudge({ team: b.team ?? b.team_id, result }); }));
+
 app.post("/games/:code/reseed", h((req) => modRoom(req).reseed({ wipeTeams: !!req.body?.wipe_teams })));
 
 // ---- MCP (Streamable HTTP, stateless) ----

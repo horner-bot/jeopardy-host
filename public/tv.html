@@ -38,6 +38,16 @@ html,body{margin:0;height:100%;background:#000;color:#fff;font-family:"Swiss 911
 #snd.hide{display:none}
 #mute{background:none;border:0;color:#fff;font-size:2.8vh;cursor:pointer;padding:0 .4vw}
 #final .c{font-size:8vh;font-weight:900;color:#FFCC00;text-shadow:.4vh .4vh #000;text-transform:uppercase}
+#fjtv{position:fixed;inset:0;z-index:6;background:#060CE9;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:4vh 6vw;gap:2.5vh}
+#fjtv .lbl{color:#FFCC00;font-size:3.6vh;font-weight:900;letter-spacing:.15em}
+#fjtv .big{font-size:9vh;font-weight:900;text-transform:uppercase;text-shadow:.4vh .4vh #000;line-height:1.15}
+#fjtv .mid{font-size:6vh;font-weight:900}
+#fjtv .clock{position:absolute;top:3vh;right:4vw;font-size:7vh;font-weight:900;color:#FFCC00}
+#fjtv .clock.low{color:#ff5b5b}
+#fjtv .card{background:#0006;border:.5vh solid #FFCC00;border-radius:1.5vh;padding:2vh 4vw;min-width:50vw}
+#fjtv .good{color:#7CFC9A}#fjtv .bad{color:#ff7b7b}
+#fjtv table{font-size:4.5vh;border-collapse:collapse}#fjtv td{padding:.6vh 3vw}
+#fjtv .win{color:#FFCC00;font-size:7vh;font-weight:900}
 </style></head><body>
 <div id="app">
   <div id="top"><div id="round">JEOPARDY!</div><div id="joininfo">JOIN: <span id="jurl"></span> · CODE <b id="jcode"></b></div><div id="status">connecting…</div><button id="mute" aria-label="mute sounds">🔔</button><img id="qr" alt=""></div>
@@ -46,6 +56,7 @@ html,body{margin:0;height:100%;background:#000;color:#fff;font-family:"Swiss 911
   <div id="scores"></div>
 </div>
 <div id="snd">🔊 Click to enable sound</div>
+<div id="fjtv"></div>
 <div id="clue"><div class="meta"></div><div class="text"></div><div class="ans"></div></div>
 <div id="pick"><div style="font-size:5vh;color:#FFCC00;font-weight:900">JEOPARDY! TV</div><input id="pc" placeholder="CODE" maxlength="8"><button onclick="location.href='/tv/'+document.getElementById('pc').value.trim().toUpperCase()">SHOW BOARD</button></div>
 <script src="/sounds.js"></script>
@@ -62,8 +73,17 @@ JSounds.onUnlock(hideSnd);
 $("snd").onclick=()=>JSounds.unlock();
 JSounds.unlock();
 JSounds.muteButton($("mute"));
-const TV_SOUND={open:"tv_open",first_buzz:"tv_buzz",later_buzz:"tv_tick",correct:"tv_correct",wrong:"tv_wrong",round:"tv_round"};
-function tvSounds(prev,next){ for(const ev of JSounds.detect(prev,next)) if(TV_SOUND[ev]) JSounds.play(TV_SOUND[ev]); }
+const TV_SOUND={open:"tv_open",first_buzz:"tv_buzz",later_buzz:"tv_tick",correct:"tv_correct",wrong:"tv_wrong",round:"tv_round",
+  fj_clue:"tv_open",fj_time_up:"fj_timesup",fj_reveal:"fj_sting",fj_reveal_step:"fj_reveal",fj_done:"fj_winner"};
+function tvSounds(prev,next){
+  for(const ev of JSounds.detect(prev,next)) if(TV_SOUND[ev]) JSounds.play(TV_SOUND[ev]);
+  fjThink(next);
+}
+function fjThink(next){
+  const f=next&&next.fj;
+  const on=!!f&&f.phase==="fj_clue"&&f.timer_running;
+  if(on&&!JSounds.thinking()) JSounds.thinkStart(); else if(!on&&JSounds.thinking()) JSounds.thinkStop();
+}
 function connect(){
   const ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws?game="+code);
   ws.onopen=()=>$("status").textContent="live";
@@ -71,7 +91,43 @@ function connect(){
     };
   ws.onclose=ev=>{$("status").textContent=ev.code===4404?"unknown game "+code:"reconnecting…";if(ev.code!==4404)setTimeout(connect,1000);};
 }
+// ---- Final Jeopardy (TV) ----
+let fjTvTick=null;
+function renderFJTV(){
+  const el=$("fjtv"), fj=st.fj;
+  if(!fj){el.style.display="none";clearTimeout(fjTvTick);return;}
+  el.style.display="flex";
+  const teamName=id=>{const t=st.teams.find(x=>x.id===id);return t?t.name:"";};
+  let h='';
+  if(fj.phase==="fj_category"){
+    h='<div class="lbl">FINAL JEOPARDY! CATEGORY</div><div class="big">'+esc(fj.category)+'</div><div class="mid">Teams are wagering…</div>';
+  } else if(fj.phase==="fj_clue"){
+    h='<div class="clock" id="fjtvclock"></div><div class="lbl">'+esc(fj.category)+'</div><div class="big">'+esc(fj.clue)+'</div>';
+  } else if(fj.phase==="fj_reveal"){
+    const rv=fj.reveal, t=fj.teams.find(x=>x.team_id===rv.team_id)||{};
+    h='<div class="lbl">FINAL JEOPARDY! · TEAM '+(rv.index+1)+' OF '+rv.total+'</div><div class="big">'+esc(t.name)+'</div>';
+    if(rv.step>=1) h+='<div class="card mid">'+(t.answer?'“'+esc(t.answer)+'”':'<i>(no answer)</i>')+'</div>';
+    if(rv.step>=2) h+='<div class="mid">Wager: $'+Number(t.wager||0).toLocaleString()+'</div>';
+    if(rv.step>=3) h+='<div class="mid '+(t.result==="correct"?"good":"bad")+'">'+(t.result==="correct"?"✔ Correct":"✘ Incorrect")+' · '+money(t.score)+'</div>';
+  } else if(fj.phase==="fj_done"){
+    const st2=fj.standings||[];
+    h='<div class="lbl">FINAL STANDINGS</div><table>'+st2.map((t,i)=>'<tr><td>'+(i+1)+'.</td><td style="text-align:left">'+esc(t.name)+'</td><td>'+money(t.score)+'</td></tr>').join("")+'</table><div class="win">🏆 '+esc((fj.winners||[]).join(" & "))+'</div>';
+  }
+  el.innerHTML=h;
+  fjTvClock();
+}
+function fjTvClock(){
+  clearTimeout(fjTvTick);
+  const fj=st&&st.fj, el=$("fjtvclock"); if(!fj||fj.phase!=="fj_clue"||!el) return;
+  if(!fj.deadline){ el.textContent=fj.answers_closed?"TIME'S UP":""; }
+  else { const rem=Math.max(0,fj.deadline-Date.now()-(st.server_time-st.server_time)); const sLeft=Math.ceil((fj.deadline-(Date.now()+(fj._off||0)))/1000);
+    const left=Math.ceil((fj.deadline-(Date.now()+((st.server_time||Date.now())-Date.now())))/1000);
+    el.textContent=fj.answers_closed||left<=0?"TIME'S UP":left; el.className="clock"+(left<=5?" low":""); }
+  fjTvTick=setTimeout(fjTvClock,250);
+}
+
 function render(){
+  renderFJTV();
   $("round").textContent=st.round_label.toUpperCase();
   const b=$("board");
   if(st.round==="final"){

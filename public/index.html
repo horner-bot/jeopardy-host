@@ -27,6 +27,19 @@ input{font-size:1.6rem;padding:16px;border-radius:12px;border:0;width:100%}
 #fx.on{opacity:.8;transition:none}
 #fx.off{opacity:0;transition:opacity .6s ease-out}
 #haplbl{position:absolute;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none}
+#fj{display:none;flex-direction:column;height:100%;padding:16px;gap:12px;overflow:auto}
+#fj h2{margin:0;color:#FFCC00;text-align:center;font-size:1.2rem;letter-spacing:.1em}
+#fj .cat{font-size:2rem;font-weight:900;text-align:center;text-transform:uppercase;color:#FFCC00;text-shadow:2px 2px #000}
+#fj .clue{font-size:1.5rem;font-weight:800;text-align:center;text-transform:uppercase;background:#0004;border-radius:12px;padding:14px}
+#fj .clock{font-size:2.6rem;font-weight:900;text-align:center}
+#fj .clock.low{color:#ff6b6b}
+#fj input,#fj textarea{font-size:1.5rem;padding:14px;border-radius:12px;border:0;width:100%;font-family:inherit}
+#fj textarea{min-height:110px;resize:none}
+#fj button{font-size:1.5rem;padding:18px;border-radius:12px;border:0;background:#FFCC00;color:#000;font-weight:800}
+#fj button:disabled,#fj input:disabled,#fj textarea:disabled{opacity:.55}
+#fj .note{text-align:center;font-size:1.15rem;min-height:1.4em}
+#fj .ok{color:#9f9}
+#fjbar{display:flex;justify-content:space-between;font-weight:700;background:#000a;padding:10px 14px;margin:-16px -16px 0}
 </style></head><body>
 <div id="home" class="screen">
   <h1>JEOPARDY!</h1>
@@ -39,6 +52,23 @@ input{font-size:1.6rem;padding:16px;border-radius:12px;border:0;width:100%}
 </div>
 <div id="fx"></div>
 <label id="haplbl" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label>
+<div id="fj">
+  <div id="fjbar"><span id="fjname"></span><span id="fjscore">$0</span></div>
+  <h2>FINAL JEOPARDY!</h2>
+  <div class="cat" id="fjcat"></div>
+  <div id="fjwagerbox">
+    <div class="note" id="fjmax"></div>
+    <input id="fjwager" type="number" inputmode="numeric" min="0" placeholder="Your wager">
+    <button id="fjwagersub" style="width:100%;margin-top:10px">SUBMIT WAGER</button>
+  </div>
+  <div id="fjcluebox" style="display:none">
+    <div class="clock" id="fjclock"></div>
+    <div class="clue" id="fjclue"></div>
+    <textarea id="fjanswer" placeholder="Your answer (what is…?)" maxlength="300"></textarea>
+    <button id="fjanswersub" style="width:100%">SUBMIT ANSWER</button>
+  </div>
+  <div class="note" id="fjnote"></div>
+</div>
 <div id="buzzwrap">
   <div id="bar"><span id="tname"></span><span id="tcode"></span><span id="tscore">$0</span><button id="mute" aria-label="mute sounds">🔔</button></div>
   <button id="buzz" class="locked">WAIT</button>
@@ -122,7 +152,7 @@ window.__alerts={state:()=>actx?actx.state:"none",fx:()=>({kind:$("fx").dataset.
 async function show(){
   if(!me&&code)me=JSON.parse(localStorage.getItem(key(code))||"null");
   if(me){const r=await fetch("/games/"+code+"/me?token="+encodeURIComponent(me.token));if(!r.ok){localStorage.removeItem(key(code));me=null;}}
-  if(!me){$("home").style.display="flex";$("buzzwrap").style.display="none";return;}
+  if(!me){$("home").style.display="flex";$("buzzwrap").style.display="none";$("fj").style.display="none";return;}
   $("home").style.display="none";$("buzzwrap").style.display="flex";$("tname").textContent=me.name;$("tcode").textContent=code;connect();
 }
 function connect(){
@@ -131,7 +161,71 @@ function connect(){
   ws.onclose=ev=>{if(ev.code!==4404)setTimeout(connect,1000);};
 }
 function flash(t){$("msg").textContent=t;}
+// ---- Final Jeopardy (phone) ----
+let fjMine={wager:null,answer:null}, fjMinePhase=null, fjTick=null, fjOffset=0;
+async function fjLoadMine(){
+  try{const r=await fetch("/games/"+code+"/fj/me?token="+encodeURIComponent(me.token));if(!r.ok)return;const j=await r.json();
+    if(document.activeElement!==$("fjwager") && j.wager!==null) $("fjwager").value=j.wager;
+    if(document.activeElement!==$("fjanswer") && j.answer) $("fjanswer").value=j.answer;
+    fjMine={wager:j.wager,answer:j.answer}; fjMinePhase=j.phase; render();}catch(e){}
+}
+function fjRemaining(fj){ if(!fj.deadline) return null; return Math.max(0, fj.deadline - (Date.now()+fjOffset)); }
+function renderFJ(){
+  const fj=st.fj, t=st.teams.find(x=>x.id===me.team_id)||{score:0};
+  fjOffset=(st.server_time||Date.now())-Date.now();
+  $("fjname").textContent=me.name; $("fjscore").textContent=(t.score<0?"-$":"$")+Math.abs(t.score);
+  $("fjcat").textContent=fj.category||"";
+  const mine=fj.teams.find(x=>x.team_id===me.team_id)||{};
+  if(fjMinePhase!==fj.phase){ fjLoadMine(); }
+  const max=Math.max(t.score,0);
+  if(fj.phase==="fj_category"){
+    $("fjwagerbox").style.display="block"; $("fjcluebox").style.display="none";
+    $("fjwager").max=max; $("fjwager").disabled=max===0; $("fjwagersub").disabled=false;
+    $("fjmax").textContent=max===0?"You're at $0 or below, so your wager is $0. You can still answer.":"Wager $0 – $"+max.toLocaleString();
+    if(max===0) $("fjwager").value=0;
+    $("fjnote").innerHTML=mine.wagered?'<span class="ok">✔ Wager submitted'+(fjMine.wager!==null?" ($"+fjMine.wager.toLocaleString()+")":"")+". You can change it until the clue is shown.</span>":"Enter your wager.";
+  } else if(fj.phase==="fj_clue"){
+    $("fjwagerbox").style.display="none"; $("fjcluebox").style.display="block";
+    $("fjclue").textContent=fj.clue||"";
+    const closed=fj.answers_closed;
+    $("fjanswer").disabled=closed; $("fjanswersub").disabled=closed;
+    const wag=fjMine.wager!==null?fjMine.wager:(mine.wager??0);
+    $("fjnote").innerHTML=closed?"Time's up! Answers are closed. Wager: $"+Number(wag).toLocaleString():(mine.answered?'<span class="ok">✔ Answer submitted. You can change it until time is up.</span>':"Write your answer. Wager: $"+Number(wag).toLocaleString());
+    fjClock();
+  } else {
+    $("fjwagerbox").style.display="none"; $("fjcluebox").style.display="block";
+    $("fjclock").textContent=""; $("fjclue").textContent=fj.clue||"";
+    $("fjanswer").disabled=true; $("fjanswersub").disabled=true;
+    if(fj.phase==="fj_done"){ const w=(fj.winners||[]); $("fjnote").textContent=w.length?"Winner: "+w.join(" & ")+"!":"Final Jeopardy complete."; }
+    else { const rv=fj.reveal||{}; $("fjnote").textContent=rv.team_id===me.team_id?"Your answer is being revealed on the TV!":"Answers closed. Watch the TV for the reveal."; }
+    if(mine.result) $("fjnote").textContent=(mine.result==="correct"?"✔ Correct! ":"✘ Incorrect. ")+"("+(mine.delta>0?"+":mine.delta<0?"−":"")+"$"+Math.abs(mine.delta||0).toLocaleString()+")";
+  }
+}
+function fjClock(){
+  clearTimeout(fjTick);
+  if(!st||!st.fj||st.fj.phase!=="fj_clue") return;
+  const fj=st.fj, rem=fjRemaining(fj), el=$("fjclock");
+  if(rem===null){ el.textContent=fj.answers_closed?"CLOSED":""; }
+  else { const s=Math.ceil(rem/1000); el.textContent=s>0?"⏱ "+s:"TIME'S UP"; el.className="clock"+(s<=5?" low":"");
+    if(s<=0 && !fj.answers_closed){ setTimeout(()=>render(),300); } }
+  fjTick=setTimeout(fjClock,250);
+}
+$("fjwagersub").onclick=async()=>{
+  const v=$("fjwager").value===""?0:Number($("fjwager").value);
+  try{const r=await api("/games/"+code+"/fj/wager",{token:me.token,wager:v});fjMine.wager=r.wager;$("fjwager").value=r.wager;$("fjnote").innerHTML='<span class="ok">✔ Wager $'+r.wager.toLocaleString()+' submitted.</span>';}
+  catch(e){$("fjnote").textContent=e.message;}
+};
+$("fjanswersub").onclick=async()=>{
+  try{await api("/games/"+code+"/fj/answer",{token:me.token,answer:$("fjanswer").value});fjMine.answer=$("fjanswer").value;$("fjnote").innerHTML='<span class="ok">✔ Answer submitted.</span>';}
+  catch(e){$("fjnote").textContent=e.message;}
+};
+
 function render(){
+  if(st.fj){
+    $("home").style.display="none"; $("buzzwrap").style.display="none"; $("fj").style.display="flex";
+    renderFJ(); return;
+  }
+  if($("fj").style.display==="flex"){ $("fj").style.display="none"; if(me) $("buzzwrap").style.display="flex"; }
   const t=st.teams.find(x=>x.id===me.team_id);if(t)$("tscore").textContent=(t.score<0?"-$":"$")+Math.abs(t.score);
   const b=$("buzz"),q=st.buzz_queue||[],mine=q.find(x=>x.team_id===me.team_id);
   if(!st.current_clue){b.className="locked";b.textContent="WAIT";flash(st.round_label+" — waiting for a clue…");return;}

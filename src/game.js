@@ -166,6 +166,11 @@ export class Room {
     this.setMeta("lock_until", null);
     this.db.prepare("DELETE FROM buzzes WHERE clue_id=?").run(q.id);
     this.setMeta("last_outcome", null);
+    if (round === "final" && ["fj_category", null].includes(this.meta("fj_phase"))) {
+      this.setMeta("fj_phase", "fj_clue");
+      this.setMeta("fj_answers", "open");
+      this.setMeta("fj_deadline", null);
+    }
     this.changed("clue_selected", { clue_id: q.id });
     return this.currentClue();
   }
@@ -293,8 +298,208 @@ export class Room {
     this.setMeta("clue_status", null);
     this.setMeta("last_clue_id", null);
     this.setMeta("round", ROUNDS[i + 1]);
+    if (ROUNDS[i + 1] === "final") this.fjInit();
     this.changed("round_advanced", { round: ROUNDS[i + 1] });
     return { game_code: this.code, round: ROUNDS[i + 1] };
+  }
+
+
+  // ---------- Final Jeopardy ----------
+  fjInit() {
+    this.db.prepare("DELETE FROM fj_entries WHERE game_id=?").run(this.id);
+    for (const k of ["fj_deadline", "fj_order", "fj_idx", "fj_step", "fj_answers"]) this.setMeta(k, null);
+    this.setMeta("fj_phase", "fj_category");
+  }
+  // Phase, migrating games that were already in Final Jeopardy before this feature existed.
+  get fjPhase() {
+    if (this.round !== "final") return null;
+    let p = this.meta("fj_phase");
+    if (!p) {
+      p = this.currentClueId ? "fj_clue" : "fj_category";
+      this.setMeta("fj_phase", p);
+      if (p === "fj_clue") this.setMeta("fj_answers", "open");
+    }
+    return p;
+  }
+  fjClueRow() {
+    return this.db.prepare("SELECT clues.*, categories.name AS category FROM clues JOIN categories ON categories.id=clues.category_id WHERE categories.game_id=? AND categories.round='final' LIMIT 1").get(this.id);
+  }
+  fjEntry(teamId) {
+    return this.db.prepare("SELECT * FROM fj_entries WHERE game_id=? AND team_id=?").get(this.id, teamId) || null;
+  }
+  fjUpsert(teamId, field, value) {
+    this.db.prepare("INSERT INTO fj_entries (game_id, team_id) VALUES (?,?) ON CONFLICT DO NOTHING").run(this.id, teamId);
+    this.db.prepare("UPDATE fj_entries SET " + field + "=? WHERE game_id=? AND team_id=?").run(value, this.id, teamId);
+  }
+  fjTeamFromToken(token) {
+    const t = token ? this.teamByToken(token) : null;
+    if (!t) throw new GameError("unknown team token for game " + this.code, 401);
+    return t;
+  }
+  submitWager({ token, wager }) {
+    const t = this.fjTeamFromToken(token);
+    if (this.fjPhase !== "fj_category") throw new GameError("wagers are closed", 409);
+    const max = Math.max(t.score, 0);
+    let w = Math.floor(Number(wager));
+    if (!Number.isFinite(w)) throw new GameError("wager must be a number");
+    if (max === 0) w = 0;
+    if (w < 0 || w > max) throw new GameError("wager must be between 0 and " + max);
+    this.fjUpsert(t.id, "wager", w);
+    this.changed("fj_wager", { team_id: t.id });
+    return { game_code: this.code, team_id: t.id, wager: w, max };
+  }
+  submitAnswer({ token, answer }) {
+    const t = this.fjTeamFromToken(token);
+    if (this.fjPhase !== "fj_clue") throw new GameError("answers are not open", 409);
+    if (this.fjAnswersClosed()) throw new GameError("time's up: answers are closed", 409);
+    const a = String(answer ?? "").trim().slice(0, 300);
+    if (!a) throw new GameError("answer required");
+    this.fjUpsert(t.id, "answer", a);
+    this.changed("fj_answer", { team_id: t.id });
+    return { game_code: this.code, team_id: t.id, submitted: true };
+  }
+  fjAnswersClosed() {
+    if (this.meta("fj_answers") === "closed") return true;
+    const dl = Number(this.meta("fj_deadline") || 0);
+    return !!dl && Date.now() >= dl;
+  }
+  fjShowClue({ seconds } = {}) {
+    if (this.round !== "final") throw new GameError("not in Final Jeopardy", 409);
+    if (this.fjPhase !== "fj_category") throw new GameError("Final Jeopardy clue already shown", 409);
+    if (!this.currentClueId) {
+      const q = this.fjClueRow();
+      this.setMeta("current_clue_id", q.id);
+      this.setMeta("clue_status", "open");
+    }
+    this.setMeta("fj_phase", "fj_clue");
+    this.setMeta("fj_answers", "open");
+    this.setMeta("fj_deadline", null);
+    this.changed("fj_clue", {});
+    if (seconds !== 0 && seconds !== "0") this.fjTimer({ seconds: seconds || 30 });
+    return this.fjPublic(true);
+  }
+  fjTimer({ seconds, extend = false } = {}) {
+    if (this.fjPhase !== "fj_clue") throw new GameError("timer only runs while the Final Jeopardy clue is shown", 409);
+    const now = Date.now();
+    const dl = Number(this.meta("fj_deadline") || 0);
+    let next;
+    if (extend) next = Math.max(dl, now) + (Number(seconds) || 10) * 1000;
+    else next = now + (Number(seconds) || 30) * 1000;
+    this.setMeta("fj_answers", "open");
+    this.setMeta("fj_deadline", next);
+    this.fjSchedule();
+    this.changed(extend ? "fj_extend" : "fj_timer", {});
+    return this.fjPublic(true);
+  }
+  fjSchedule() {
+    if (this.fjTimerHandle) clearTimeout(this.fjTimerHandle);
+    const dl = Number(this.meta("fj_deadline") || 0);
+    if (!dl || this.fjPhase !== "fj_clue") return;
+    const wait = dl - Date.now();
+    if (wait <= 0) { if (!this.fjExpiredSent) { this.fjExpiredSent = true; this.changed("fj_time_up", {}); } return; }
+    this.fjExpiredSent = false;
+    this.fjTimerHandle = setTimeout(() => { this.fjTimerHandle = null; this.fjSchedule(); }, wait + 50);
+  }
+  fjClose() {
+    if (this.fjPhase !== "fj_clue") throw new GameError("no Final Jeopardy clue in play", 409);
+    if (this.fjTimerHandle) clearTimeout(this.fjTimerHandle);
+    this.setMeta("fj_answers", "closed");
+    for (const t of this.teams()) { const e = this.fjEntry(t.id); if (!e || e.wager === null) this.fjUpsert(t.id, "wager", 0); }
+    const order = this.teams().slice().sort((a, b) => a.score - b.score || a.id - b.id).map(t => t.id);
+    this.setMeta("fj_order", JSON.stringify(order));
+    this.setMeta("fj_idx", 0);
+    this.setMeta("fj_step", 0);
+    this.setMeta("fj_phase", "fj_reveal");
+    this.changed("fj_close", {});
+    return this.fjPublic(true);
+  }
+  fjOrder() { try { return JSON.parse(this.meta("fj_order") || "[]"); } catch { return []; } }
+  // Steps: 0 = team announced, 1 = answer shown, 2 = wager shown, 3 = judged + new score shown.
+  fjRevealNext() {
+    if (this.fjPhase === "fj_clue") this.fjClose();
+    if (this.fjPhase !== "fj_reveal") throw new GameError("not in the Final Jeopardy reveal", 409);
+    const order = this.fjOrder();
+    let idx = Number(this.meta("fj_idx") || 0), step = Number(this.meta("fj_step") || 0);
+    if (idx >= order.length) throw new GameError("reveal complete", 409);
+    const e = this.fjEntry(order[idx]);
+    if (step < 2) step++;
+    else if (step === 2) {
+      if (!e || !e.result) throw new GameError("judge this team (correct/incorrect) before moving on", 409);
+      step = 3;
+    } else { idx++; step = 0; }
+    if (idx >= order.length) {
+      this.setMeta("fj_phase", "fj_done");
+      if (this.currentClueId) this.closeClue(this.currentClueId, "fj_done", false);
+    } else { this.setMeta("fj_idx", idx); this.setMeta("fj_step", step); }
+    this.changed("fj_reveal", { idx, step });
+    return this.fjPublic(true);
+  }
+  fjJudge({ team, result }) {
+    if (!["correct", "incorrect"].includes(result)) throw new GameError("result must be correct or incorrect");
+    if (!["fj_reveal", "fj_clue"].includes(this.fjPhase)) throw new GameError("Final Jeopardy is not being judged", 409);
+    let t;
+    if (team !== undefined && team !== null && team !== "") t = this.resolveTeam(team);
+    else {
+      const order = this.fjOrder(); const idx = Number(this.meta("fj_idx") || 0);
+      if (this.fjPhase !== "fj_reveal" || idx >= order.length) throw new GameError("team required", 400);
+      t = this.resolveTeam(order[idx]);
+    }
+    const e = this.fjEntry(t.id) || {};
+    const w = Math.abs(Number(e.wager || 0));
+    const prevDelta = e.delta || 0;
+    const delta = result === "correct" ? w : -w;
+    this.applyScore(t.id, delta - prevDelta, "final_" + result);
+    this.fjUpsert(t.id, "result", result);
+    this.fjUpsert(t.id, "delta", delta);
+    if (this.fjPhase === "fj_reveal") {
+      const order = this.fjOrder();
+      if (order[Number(this.meta("fj_idx") || 0)] === t.id && Number(this.meta("fj_step") || 0) < 2) this.setMeta("fj_step", 2);
+    }
+    this.changed("fj_judge", { team_id: t.id, result });
+    return { team_id: t.id, team: t.name, result, delta, score: this.resolveTeam(t.id).score, fj: this.fjPublic(true) };
+  }
+  fjPublic(host = false, viewerTeamId = null) {
+    const phase = this.fjPhase;
+    if (!phase) return null;
+    const q = this.fjClueRow();
+    const now = Date.now();
+    const dl = Number(this.meta("fj_deadline") || 0);
+    const order = this.fjOrder();
+    const idx = Number(this.meta("fj_idx") || 0), step = Number(this.meta("fj_step") || 0);
+    const teams = this.teams();
+    const rows = teams.map(t => {
+      const e = this.fjEntry(t.id) || {};
+      const pos = order.indexOf(t.id);
+      const revealed = phase === "fj_done" || (phase === "fj_reveal" && pos >= 0 && (pos < idx || (pos === idx && step >= 1)));
+      const wagerShown = phase === "fj_done" || (phase === "fj_reveal" && pos >= 0 && (pos < idx || (pos === idx && step >= 2)));
+      const judgedShown = phase === "fj_done" || (phase === "fj_reveal" && pos >= 0 && (pos < idx || (pos === idx && step >= 3)));
+      const own = viewerTeamId === t.id;
+      const r = { team_id: t.id, name: t.name, score: t.score, wagered: e.wager !== null && e.wager !== undefined, answered: !!e.answer, judged: !!e.result, max_wager: Math.max(t.score, 0) };
+      if (host || own || wagerShown) r.wager = e.wager ?? null;
+      if (host || own || revealed) r.answer = e.answer ?? null;
+      if (host || judgedShown) { r.result = e.result ?? null; r.delta = e.delta ?? null; }
+      return r;
+    });
+    const out = {
+      phase,
+      category: q ? q.category : null,
+      clue: phase === "fj_category" ? null : (q ? q.clue : null),
+      answers_closed: phase === "fj_clue" ? this.fjAnswersClosed() : phase !== "fj_category",
+      deadline: dl || null,
+      remaining_ms: dl ? Math.max(0, dl - now) : null,
+      timer_running: !!dl && dl > now && phase === "fj_clue" && this.meta("fj_answers") !== "closed",
+      teams: rows,
+    };
+    if (phase !== "fj_category" && (host || phase === "fj_reveal" || phase === "fj_done")) out.answer = q ? q.answer : null;
+    if (phase === "fj_reveal" || phase === "fj_done") {
+      out.reveal = { order, index: phase === "fj_done" ? order.length : idx, step: phase === "fj_done" ? 3 : step, team_id: phase === "fj_done" ? null : (order[idx] ?? null), total: order.length };
+    }
+    if (phase === "fj_done") {
+      const sorted = teams.slice().sort((a, b) => b.score - a.score);
+      out.standings = sorted;
+      out.winners = sorted.length ? sorted.filter(t => t.score === sorted[0].score).map(t => t.name) : [];
+    }
+    return out;
   }
 
   reseed({ wipeTeams = false } = {}) {
@@ -323,6 +528,7 @@ export class Room {
       last_outcome: (() => { try { return JSON.parse(this.meta("last_outcome") || "null"); } catch { return null; } })(),
       last_clue: last ? { category: last.category, value: last.value, clue: last.clue, answer: last.answer } : null,
       server_time: now,
+      fj: this.round === "final" ? this.fjPublic(answers) : null,
     };
   }
 }

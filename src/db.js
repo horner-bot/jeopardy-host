@@ -38,6 +38,11 @@ export function openDb(file = process.env.DB_PATH || "./data/jeopardy.db") {
     CREATE INDEX IF NOT EXISTS idx_cat_game ON categories(game_id, round);
     CREATE INDEX IF NOT EXISTS idx_team_game ON teams(game_id);
     CREATE INDEX IF NOT EXISTS idx_buzz_clue ON buzzes(clue_id, ts);
+    CREATE TABLE IF NOT EXISTS fj_entries (
+      game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+      wager INTEGER, answer TEXT, result TEXT, delta INTEGER,
+      PRIMARY KEY (game_id, team_id));
   `);
   db.prepare("INSERT OR REPLACE INTO schema_info (key, value) VALUES ('version', ?)").run(SCHEMA_VERSION);
   return db;
@@ -49,6 +54,7 @@ export function seedGame(db, gameId, { wipeTeams = false, seed = SEED } = {}) {
   db.exec("BEGIN");
   try {
     db.prepare("DELETE FROM buzzes WHERE game_id=?").run(gameId);
+    db.prepare("DELETE FROM fj_entries WHERE game_id=?").run(gameId);
     db.prepare("DELETE FROM categories WHERE game_id=?").run(gameId); // cascades to clues
     db.prepare("DELETE FROM game_meta WHERE game_id=?").run(gameId);
     db.prepare("DELETE FROM score_events WHERE game_id=?").run(gameId);

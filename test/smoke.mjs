@@ -73,7 +73,7 @@ try {
   const init = await mcp(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "0" } });
   assert.ok(init.result.serverInfo);
   const names = (await mcp(2, "tools/list", {})).result.tools.map(t => t.name).sort();
-  assert.deepEqual(names, ["advance_round","buzz","create_game","get_board","get_state","register_team","resolve_clue","score","select_clue"]);
+  assert.deepEqual(names, ["advance_round","buzz","create_game","fj_close","fj_judge","fj_reveal_next","fj_show_clue","fj_timer","get_board","get_state","register_team","resolve_clue","score","select_clue","submit_answer","submit_wager"]);
   const mg = await tool("create_game", {});
   const mt = await tool("register_team", { game_code: mg.code, name: "Bots" });
   await assert.rejects(tool("select_clue", { game_code: mg.code, moderator_token: "nope", category: "Dad Jokes" }));
