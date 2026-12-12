@@ -120,6 +120,9 @@ body.focus main>section{position:static;flex:0 0 auto;min-height:0;max-height:40
  body.combined main>section,body.combined main>aside{min-height:0;overflow:auto}
  body.combined main{grid-template-rows:minmax(0,auto) minmax(0,1fr)}
 }
+#board .tile.ddmark{box-shadow:inset 0 0 0 3px rgba(255,204,0,.55)}
+body.focus #ddpanel{margin:0!important;padding:3px 6px!important}
+body.focus #ddpanel .row{flex-wrap:wrap}
 </style></head><body>
 <header>
   <div><span>GAME CODE</span> <span class="code" id="code"></span></div>
@@ -143,6 +146,13 @@ body.focus main>section{position:static;flex:0 0 auto;min-height:0;max-height:40
     <div id="clue"><div class="m" id="cmeta">No clue in play. Click a value to open it.</div><img class="clueimg" id="clueimg" alt="" style="display:none"><div class="t" id="ctext"></div><div class="a" id="cans"></div><button id="reveal">Tap to reveal answer</button>
       <div class="row"><button class="ok" id="right">✔ Correct</button><button class="bad" id="wrong">✘ Incorrect</button><button class="skip" id="skip">Skip / close</button><button class="gold" id="buzzer">Close buzzer</button>
       <input id="amt" type="number" placeholder="wager (optional)" style="width:150px;padding:8px;border-radius:8px;border:0"></div>
+      <div id="ddpanel" style="display:none;margin-top:6px;padding:6px 8px;border:2px solid #FFCC00;border-radius:8px;background:#00003a">
+        <div class="row" id="ddwagerrow" style="margin:0;gap:6px;align-items:center;flex-wrap:wrap"><b style="color:#FFCC00">DAILY DOUBLE</b>
+          <select id="ddteam" style="padding:7px;border-radius:8px"></select>
+          <input id="ddwager" type="number" inputmode="numeric" min="5" placeholder="wager" style="width:110px;padding:7px;border-radius:8px;border:0">
+          <button class="gold" id="ddset">Set wager &amp; show clue</button><span id="ddrange" style="font-size:.85rem"></span></div>
+        <div id="ddinfo" style="font-size:.95rem"></div>
+      </div>
       <div id="err"></div>
     </div>
   </section>
@@ -165,7 +175,7 @@ const money=v=>(v<0?"-$":"$")+Math.abs(v).toLocaleString();
 $("code").textContent=code;$("tvlink").href="/tv/"+code;$("qr").src="/games/"+code+"/qr.svg";
 $("joinurl").innerHTML='<a href="/join/'+code+'" target="_blank">'+location.origin+'/join/'+code+'</a>';
 async function call(p,b){$("err").textContent="";const r=await fetch("/games/"+code+p,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b||{})});const j=await r.json();if(!r.ok){$("err").textContent=j.error;throw new Error(j.error);}return j;}
-let refreshing=false,refreshAgain=false;async function refresh(){if(refreshing){refreshAgain=true;return;}refreshing=true;try{const r=await fetch("/games/"+code+"/state");if(r.ok){st=await r.json();modSounds(st);render();}}finally{refreshing=false;if(refreshAgain){refreshAgain=false;refresh();}}}
+let refreshing=false,refreshAgain=false;async function refresh(){if(refreshing){refreshAgain=true;return;}refreshing=true;try{const r=await fetch("/games/"+code+"/state?mod=1");if(r.ok){st=await r.json();modSounds(st);render();}}finally{refreshing=false;if(refreshAgain){refreshAgain=false;refresh();}}}
 function connect(){const ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws?game="+code);
   ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==="state")refresh();};ws.onclose=ev=>{if(ev.code!==4404)setTimeout(connect,1000);};}
 // ---- Final Jeopardy (moderator) ----
@@ -256,7 +266,8 @@ function render(){
   const cats=st.board.categories;
   if(st.round==="final"){const c=cats[0];$("board").innerHTML='<div class="cat" style="grid-column:1/-1;font-size:1.4rem">FINAL: '+esc(c&&c.name)+'</div>'+(c&&!c.clues[0].used&&!c.clues[0].current?'<div class="tile" style="grid-column:1/-1" data-cat="0">Reveal Final Jeopardy clue</div>':'');}
   else{let h=cats.map(c=>'<div class="cat">'+esc(c.name)+'</div>').join("");
-    for(let r=0;r<5;r++)for(const c of cats){const q=c.clues[r];h+='<div class="tile'+(q.used?" used":"")+(q.current?" current":"")+'" data-cat="'+c.position+'" data-val="'+q.value+'" data-id="'+q.id+'">$'+q.value+'</div>';}
+    const ddIds=new Set((st.daily_doubles||[]).map(d=>d.clue_id));
+    for(let r=0;r<5;r++)for(const c of cats){const q=c.clues[r];h+='<div class="tile'+(ddIds.has(q.id)?" ddmark":"")+(q.used?" used":"")+(q.current?" current":"")+'" data-cat="'+c.position+'" data-val="'+q.value+'" data-id="'+q.id+'">$'+q.value+'</div>';}
     $("board").innerHTML=h;}
   $("board").querySelectorAll(".tile:not(.used):not(.current)").forEach(el=>el.onclick=()=>call("/clue/select",{category:Number(el.dataset.cat),value:el.dataset.val?Number(el.dataset.val):undefined}).catch(()=>{}));
   $("board").querySelectorAll(".tile.used").forEach(el=>{el.style.cursor="pointer";el.onclick=()=>reopenClue(Number(el.dataset.id));});
@@ -268,6 +279,7 @@ function render(){
   $("reveal").textContent=ansShown?"Hide answer":"Tap to reveal answer";
   $("fb-reveal").style.display=(ansText||(st.fj&&st.fj.answer))?"":"none";
   $("fb-reveal").textContent=ansShown?"Hide answer":"Tap to reveal answer";
+  renderDD();
   const bOpen=!!(c&&st.buzzer.open); $("buzzer").textContent=bOpen?"Close buzzer":"Open buzzer"; $("buzzer").disabled=!c;
   const q=st.buzz_queue||[];
   $("queue").innerHTML=q.length?q.map(x=>'<div class="q '+x.status+'">'+x.position+'. '+esc(x.team)+' <small>'+x.status+(x.in_lockout?" · lockout":"")+'</small></div>').join(""):"—";
@@ -275,7 +287,19 @@ function render(){
     (st.round==="final"&&c?'<button class="ok" data-fj="correct" data-t="'+t.id+'">✔</button><button class="bad" data-fj="incorrect" data-t="'+t.id+'">✘</button>':'')+
     '<button class="skip" data-d="-100" data-t="'+t.id+'">−100</button><button class="skip" data-d="100" data-t="'+t.id+'">+100</button></div>').join(""):"No teams yet";
   $("teams").querySelectorAll("button[data-d]").forEach(b=>b.onclick=()=>call("/score",{team:Number(b.dataset.t),delta:Number(b.dataset.d)}).catch(()=>{}));
-  $("teams").querySelectorAll("button[data-fj]").forEach(b=>b.onclick=()=>{const a=prompt("Wager amount?");if(a===null)return;call("/clue/resolve",{result:b.dataset.fj,team:Number(b.dataset.t),amount:Number(a)}).catch(()=>{});});
+  $("teams").querySelectorAll("button[data-fj]").forEach(b=>b.onclick=()=>fjAmountBar(b.dataset.fj, Number(b.dataset.t)));
+}
+let fjAmtTimer=null;
+function fjAmountBar(result, team){
+  const bar=inlineBar("fjamtbar");
+  bar.innerHTML='<span>Wager amount:</span> <input id="fjamt" type="number" inputmode="numeric" style="width:110px;padding:8px;border-radius:8px;border:0"> <button class="'+(result==="correct"?"ok":"bad")+'" id="fjamt-ok">'+(result==="correct"?"✔ Correct":"✘ Incorrect")+'</button> <button class="skip" id="fjamt-cancel">Cancel</button>';
+  bar.style.display="block";
+  const inp=$("fjamt"); inp.focus();
+  const done=()=>{ const v=inp.value; bar.style.display="none"; clearTimeout(fjAmtTimer); if(v==="") return; call("/clue/resolve",{result,team,amount:Number(v)}).catch(()=>{}); };
+  $("fjamt-ok").onclick=done;
+  inp.onkeydown=e=>{ if(e.key==="Enter") done(); };
+  $("fjamt-cancel").onclick=()=>{ bar.style.display="none"; clearTimeout(fjAmtTimer); };
+  clearTimeout(fjAmtTimer); fjAmtTimer=setTimeout(()=>{ bar.style.display="none"; }, 20000);
 }
 const amt=()=>{const v=$("amt").value;$("amt").value="";return v===""?undefined:Number(v);};
 $("right").onclick=()=>call("/clue/resolve",{result:"correct",amount:amt()}).catch(()=>{});
@@ -284,18 +308,46 @@ $("skip").onclick=()=>call("/clue/resolve",{result:"skip"}).catch(()=>{});
 window.addEventListener("message",e=>{ if(e.origin===location.origin&&e.data&&e.data.type==="mod-reopen"){ reopenClue(Number(e.data.id)); return; } if(e.origin!==location.origin||!e.data||e.data.type!=="mod-select") return;
   call("/clue/select",{category:e.data.category,value:e.data.value}).then(()=>refresh()).catch(()=>{}); });
 $("buzzer").onclick=()=>call("/buzzer",{open:!(st&&st.current_clue&&st.buzzer.open)}).then(()=>refresh()).catch(()=>{});
-function reopenClue(id){ if(!confirm("Reopen this clue? (scores won't change)")) return; call("/clues/"+id+"/unuse").then(()=>refresh()).catch(()=>{}); }
+// ---- in-page confirms (window.confirm/prompt are blocked in some in-app browsers) ----
+const armed={};
+function armButton(key, ids, label){
+  if(armed[key]){ clearTimeout(armed[key].t); delete armed[key]; updateRoundButtons(); return true; }
+  armed[key]={label, ids, t:setTimeout(()=>{ delete armed[key]; updateRoundButtons(); }, 4000)};
+  updateRoundButtons(); return false;
+}
+function applyArmed(){
+  for(const k in armed) for(const id of armed[k].ids){ const b=$(id); if(b) b.textContent=armed[k].label; }
+}
+function inlineBar(id){
+  let bar=$(id);
+  if(!bar){ bar=document.createElement("div"); bar.id=id;
+    bar.style.cssText="display:none;position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:9999;background:#00003a;border:3px solid #FFCC00;border-radius:12px;padding:10px 14px;color:#fff;font-size:1.05rem;box-shadow:0 4px 18px #000;max-width:94vw";
+    document.body.appendChild(bar); }
+  return bar;
+}
+let reopenTimer=null;
+function hideReopenBar(){ const b=$("reopenbar"); if(b) b.style.display="none"; clearTimeout(reopenTimer); }
+function reopenClue(id){
+  const bar=inlineBar("reopenbar");
+  bar.innerHTML='<span>Reopen this clue? (scores won\'t change)</span> <button class="ok" id="reopen-yes">Reopen</button> <button class="skip" id="reopen-no">Cancel</button>';
+  bar.style.display="block";
+  $("reopen-yes").onclick=()=>{ hideReopenBar(); call("/clues/"+id+"/unuse").then(()=>refresh()).catch(()=>{}); };
+  $("reopen-no").onclick=hideReopenBar;
+  clearTimeout(reopenTimer); reopenTimer=setTimeout(hideReopenBar, 8000);
+}
 function unplayedCount(){ if(!st||!st.board) return 0; return st.board.categories.reduce((n,c)=>n+c.clues.filter(q=>!q.used&&!q.current).length,0); }
 function doAdvance(){
   if(!st||st.round==="final") return;
   const next=st.round==="jeopardy"?"Double Jeopardy":"Final Jeopardy";
   const left=unplayedCount();
-  if(confirm("Advance to "+next+"? "+left+" clue"+(left===1?"":"s")+" still unplayed in this round."+(st.current_clue?" The open clue will be closed without scoring.":""))) call("/round/advance").then(()=>refresh()).catch(()=>{});
+  if(!armButton("advance", ["advance","fb-advance"], "Tap again to confirm ("+left+" clue"+(left===1?"":"s")+" left)")) return;
+  call("/round/advance").then(()=>refresh()).catch(()=>{});
 }
 function doBack(){
   if(!st||st.round==="jeopardy") return;
   const prev=st.round==="final"?"Double Jeopardy":"Jeopardy";
-  if(confirm("Go back to "+prev+"? Scores and played clues stay as they are."+(st.current_clue?" The open clue will be closed without scoring.":""))) call("/round/back").then(()=>refresh()).catch(()=>{});
+  if(!armButton("back", ["back","fb-back"], "Tap again to confirm")) return;
+  call("/round/back").then(()=>refresh()).catch(()=>{});
 }
 $("advance").onclick=doAdvance; $("fb-advance").onclick=doAdvance;
 $("back").onclick=doBack; $("fb-back").onclick=doBack;
@@ -303,14 +355,44 @@ function updateRoundButtons(){
   if(!st) return;
   const adv=st.round==="jeopardy"?"Advance to Double Jeopardy ▶":st.round==="double"?"Advance to Final Jeopardy ▶":"";
   $("advance").style.display=adv?"":"none"; $("advance").textContent=adv;
-  $("fb-advance").style.display=adv?"":"none"; $("fb-advance").textContent=st.round==="jeopardy"?"▶ Double":"▶ Final";
+  $("fb-advance").style.display=adv?"":"none"; $("fb-advance").textContent="Next round ▶";
   $("fb-advance").title=adv;
   const bk=st.round==="double"?"◀ Back to Jeopardy":st.round==="final"?"◀ Back to Double Jeopardy":"";
   $("back").style.display=bk?"":"none"; $("back").textContent=bk;
-  $("fb-back").style.display=bk?"":"none"; $("fb-back").textContent=st.round==="final"?"◀ Double":"◀ Jeopardy";
+  $("fb-back").style.display=bk?"":"none"; $("fb-back").textContent="◀ Prev round";
   $("fb-back").title=bk;
+  applyArmed();
 }
 (async()=>{
   refresh();connect();
 })();
-</script></body></html>
+</script><script>
+// ---- Daily Double panel + subtle DD marks on the embedded TV board ----
+let ddSelTeam=null, ddClueId=null;
+function renderDD(){
+  const p=$("ddpanel"), dd=st&&st.dd, c=st&&st.current_clue;
+  const ids=(st&&st.daily_doubles||[]).map(d=>d.clue_id);
+  try{ const f=$("tvframe").contentWindow; if(f) f.postMessage({type:"mod-dd",ids},location.origin); }catch(e){}
+  if(!dd){ p.style.display="none"; ddClueId=null; return; }
+  p.style.display="";
+  if(c&&c.id!==ddClueId){ ddClueId=c.id; ddSelTeam=null; $("ddwager").value=""; }
+  const sel=$("ddteam");
+  const cur=ddSelTeam||dd.team_id||dd.control_team_id||"";
+  sel.innerHTML='<option value="">— team —</option>'+(dd.teams||[]).map(t=>'<option value="'+t.id+'">'+esc(t.name)+' ('+money(t.score)+')</option>').join("");
+  sel.value=String(cur);
+  const t=(dd.teams||[]).find(x=>String(x.id)===String(cur));
+  const max=t?t.max_wager:dd.max_wager;
+  $("ddrange").textContent="$5 – "+money(max);
+  $("ddwager").max=max;
+  const splash=dd.phase==="splash";
+  $("ddwagerrow").style.display=splash?"":"none";
+  $("ddinfo").textContent=splash?"Splash on TV. Pick the team and enter the wager.":"DAILY DOUBLE · "+(dd.team||"?")+" wagered "+money(dd.wager||0)+" — Correct/Incorrect applies ± wager to that team; Skip = no change.";
+}
+$("ddteam").onchange=()=>{ ddSelTeam=Number($("ddteam").value)||null; renderDD(); };
+$("ddset").onclick=()=>{ const team=Number($("ddteam").value); const w=Number($("ddwager").value);
+  if(!team){ $("err").textContent="Pick the team playing the Daily Double"; return; }
+  call("/dd/wager",{team,wager:w}).then(()=>refresh()).catch(()=>{}); };
+$("ddwager").onkeydown=e=>{ if(e.key==="Enter") $("ddset").click(); };
+$("tvframe").addEventListener("load",()=>{ try{ $("tvframe").contentWindow.postMessage({type:"mod-dd",ids:(st&&st.daily_doubles||[]).map(d=>d.clue_id)},location.origin);}catch(e){} });
+</script>
+</body></html>

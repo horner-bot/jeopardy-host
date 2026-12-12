@@ -45,6 +45,7 @@
     mod_correct() { tone(880, 0, .1, "triangle", .22); tone(1319, .09, .18, "triangle", .22); },
     mod_wrong() { tone(300, 0, .22, "sawtooth", .22, 200); },
     // Final Jeopardy
+    dd() { [392, 523, 659, 784, 659, 784, 1047, 1319].forEach((f, i) => tone(f, i * .11, .32, "sawtooth", .16)); [523, 659, 784, 1047].forEach(f => tone(f, .95, 1.1, "triangle", .18)); },
     fj_tick() { tone(1000, 0, .05, "square", .08); },
     fj_timesup() { [0, .35, .7].forEach(t => { tone(220, t, .3, "sawtooth", .3); tone(223, t, .3, "square", .15); }); },
     fj_sting() { tone(196, 0, .5, "triangle", .25); tone(294, .05, .5, "triangle", .2); tone(392, .1, .6, "sine", .18); },
@@ -75,6 +76,7 @@
     if (!prev || !st) return ev;
     const clue = st.current_clue && st.current_clue.id, pclue = prev.current_clue && prev.current_clue.id;
     if (st.round !== prev.round) ev.push("round");
+    if (clue && st.dd && st.dd.phase === "splash" && clue !== pclue) ev.push("daily_double");
     const f = st.fj, pf = prev.fj;
     if (f && pf) {
       if (f.phase !== pf.phase) ev.push(f.phase);

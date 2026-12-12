@@ -41,16 +41,33 @@ export function validateBoard(input) {
       const clues = [];
       c.clues.forEach((row, j) => {
         const w = where + ".clues[" + j + "]";
-        if (!Array.isArray(row) || row.length < 3) { errors.push(w + " must be [value, clue, response]"); return; }
+        let ddFlag;
+        if (row && typeof row === "object" && !Array.isArray(row)) {
+          // object form: {value, clue, response, image?, daily_double?}
+          for (const k of Object.keys(row)) if (!["value", "clue", "response", "image", "daily_double"].includes(k)) errors.push(w + ': unknown key "' + k + '"');
+          if (row.daily_double !== undefined && typeof row.daily_double !== "boolean") errors.push(w + ".daily_double must be true or false");
+          ddFlag = row.daily_double === true;
+          row = [row.value, row.clue, row.response, row.image];
+        }
+        if (!Array.isArray(row) || row.length < 3) { errors.push(w + " must be [value, clue, response] or {value, clue, response}"); return; }
         const [v, clue, resp] = row;
+        if (row.length > 4) {
+          const f = row[4];
+          if (typeof f === "boolean") ddFlag = f;
+          else if (f && typeof f === "object" && !Array.isArray(f) && typeof f.daily_double === "boolean") ddFlag = f.daily_double;
+          else if (f !== undefined && f !== null) errors.push(w + "[4] must be a boolean or {daily_double: true|false}");
+        }
+        if (ddFlag && round === "final") errors.push(w + ": Final Jeopardy cannot be a Daily Double");
         if (typeof v !== "number" || !Number.isFinite(v)) errors.push(w + "[0] value must be a number");
-        const img = row.length > 3 ? row[3] : undefined;
+        let img = row.length > 3 ? row[3] : undefined;
+        if (typeof img === "boolean" && row.length === 4) { ddFlag = ddFlag || img; img = undefined; row = row.slice(0, 3); } // [value, clue, response, daily_double]
         if (!(isStr(clue) || (typeof clue === "string" && isImage(img)))) errors.push(w + "[1] clue must be a non-empty string (may be empty only when the clue has an image)");
-        if (row.length > 4) errors.push(w + " has too many elements (max 4: [value, clue, response, image])");
+        if (row.length > 5) errors.push(w + " has too many elements (max 5: [value, clue, response, image, daily_double])");
         if (img !== undefined && img !== null && img !== "") { const e = imageError(img); if (e) errors.push(w + "[3] image " + e); }
         if (!isStr(resp)) errors.push(w + "[2] response must be a non-empty string");
         const outRow = [v, typeof clue === "string" ? clue.trim() : clue, typeof resp === "string" ? resp.trim() : resp];
         if (typeof img === "string" && img.trim()) outRow.push(img.trim());
+        if (ddFlag) { while (outRow.length < 4) outRow.push(null); outRow.push(true); }
         clues.push(outRow);
       });
       out[round].push({ name: typeof c.name === "string" ? c.name.trim() : c.name, clues });

@@ -46,6 +46,8 @@ export function openDb(file = process.env.DB_PATH || "./data/jeopardy.db") {
   `);
   // migration: optional clue image (https URL or data:image URL)
   if (!db.prepare("PRAGMA table_info(clues)").all().some(c => c.name === "image")) db.exec("ALTER TABLE clues ADD COLUMN image TEXT");
+  // migration: Daily Doubles (0 = none, 1 = assigned, 2 = pinned in board JSON)
+  if (!db.prepare("PRAGMA table_info(clues)").all().some(c => c.name === "daily_double")) db.exec("ALTER TABLE clues ADD COLUMN daily_double INTEGER NOT NULL DEFAULT 0");
 
   db.prepare("INSERT OR REPLACE INTO schema_info (key, value) VALUES ('version', ?)").run(SCHEMA_VERSION);
   return db;
@@ -64,20 +66,56 @@ export function seedGame(db, gameId, { wipeTeams = false, seed = SEED } = {}) {
     if (wipeTeams) db.prepare("DELETE FROM teams WHERE game_id=?").run(gameId);
     else db.prepare("UPDATE teams SET score=0 WHERE game_id=?").run(gameId);
     const insCat = db.prepare("INSERT INTO categories (game_id, round, position, name) VALUES (?,?,?,?)");
-    const insClue = db.prepare("INSERT INTO clues (category_id, value, clue, answer, image) VALUES (?,?,?,?,?)");
+    const insClue = db.prepare("INSERT INTO clues (category_id, value, clue, answer, image, daily_double) VALUES (?,?,?,?,?,?)");
     for (const [round, cats] of Object.entries(seed)) {
       cats.forEach((c, i) => {
         const { lastInsertRowid } = insCat.run(gameId, round, i, c.name);
         for (const row of c.clues) {
           const [v, clue, ans] = row;
-          const image = row.length > 3 ? row[3] : null;
-          insClue.run(Number(lastInsertRowid), v, clue ?? "", ans, image || null);
+          const image = row.length > 3 && typeof row[3] === "string" ? row[3] : null;
+          const pinned = row.length > 4 && row[4] === true;
+          insClue.run(Number(lastInsertRowid), v, clue ?? "", ans, image || null, pinned ? 2 : 0);
         }
       });
     }
     const setMeta = db.prepare("INSERT OR REPLACE INTO game_meta (game_id, key, value) VALUES (?,?,?)");
     setMeta.run(gameId, "round", "jeopardy");
+    assignDailyDoubles(db, gameId);
     setMeta.run(gameId, "seeded", String(Date.now()));
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
+}
+
+// Daily Doubles: 1 in Jeopardy (rows $400+), 2 in Double Jeopardy (rows $800+, different categories).
+// Pinned clues (daily_double=2) always count. Missing ones are chosen at random among UNPLAYED eligible tiles,
+// so this is safe to run on existing games mid-play. A round that already has any DD is left alone.
+export function assignDailyDoubles(db, gameId) {
+  const want = { jeopardy: 1, double: 2 };
+  const minRow = { jeopardy: 400, double: 800 };
+  const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  for (const round of ["jeopardy", "double"]) {
+    const cats = db.prepare("SELECT id FROM categories WHERE game_id=? AND round=? ORDER BY position").all(gameId, round);
+    const all = [];
+    for (const c of cats) {
+      const rows = db.prepare("SELECT id, value, used, daily_double FROM clues WHERE category_id=? ORDER BY value").all(c.id);
+      rows.forEach((q, i) => all.push({ ...q, cat: c.id, row: i }));
+    }
+    if (!all.length) continue;
+    const have = all.filter(q => q.daily_double);
+    // assigned already, or a pinned tile was already played before DDs existed: leave the round alone
+    if (have.some(q => q.daily_double === 1) || have.some(q => q.used) || have.length >= want[round]) continue;
+    const chosen = [];
+    for (let n = have.length; n < want[round]; n++) {
+      const usedCats = new Set([...have, ...chosen].map(q => q.cat));
+      const free = all.filter(q => !q.used && !q.daily_double && !chosen.includes(q));
+      let pool = free.filter(q => q.value >= minRow[round] && !usedCats.has(q.cat));
+      if (!pool.length) pool = free.filter(q => q.value >= minRow[round]);
+      if (!pool.length) pool = free.filter(q => q.row >= 1 && !usedCats.has(q.cat));
+      if (!pool.length) pool = free.filter(q => q.row >= 1);
+      if (!pool.length) pool = free;
+      if (!pool.length) break;
+      const q = pick(pool); chosen.push(q);
+      db.prepare("UPDATE clues SET daily_double=1 WHERE id=?").run(q.id);
+    }
+  }
 }

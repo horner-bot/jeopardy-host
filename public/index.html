@@ -42,6 +42,7 @@ input{font-size:1.6rem;padding:16px;border-radius:12px;border:0;width:100%}
 #fjbar{display:flex;justify-content:space-between;font-weight:700;background:#000a;padding:10px 14px;margin:-16px -16px 0}
 .gtitle{font-size:1.3rem;font-weight:800;color:#FFCC00;text-align:center;padding:6px 10px;overflow-wrap:anywhere}
 .clueimg{display:block;object-fit:contain;margin:1vh auto;max-width:100%;max-height:45vh;border-radius:8px;background:#0003}
+#buzz.ddsplash{background:#060CE9;color:#FFCC00;font-size:2.6rem;border:6px solid #FFCC00}
 </style></head><body>
 <div id="home" class="screen">
   <h1>JEOPARDY!</h1>
@@ -99,7 +100,11 @@ $("start").onclick=async()=>{
   try{const g=await api("/game/create");location.href="/mod/"+g.code;}
   catch(e){$("err").textContent=e.message;}
 };
-$("leave").onclick=()=>{if(confirm("Leave this game on this phone?")){localStorage.removeItem(key(code));location.href="/";}};
+let leaveArmed=null;
+$("leave").onclick=()=>{
+  if(!leaveArmed){ const b=$("leave"), t=b.textContent; b.textContent="Tap again to confirm leaving"; leaveArmed=setTimeout(()=>{leaveArmed=null;b.textContent=t;},4000); return; }
+  clearTimeout(leaveArmed); localStorage.removeItem(key(code));location.href="/";
+};
 // ---- alerts: sound, flash, vibration ----
 let actx=null, muted=localStorage.getItem("jeopardy_muted")==="1";
 function unlockAudio(){
@@ -123,6 +128,7 @@ const SOUNDS={
   up(){tone(660,0,.14,"square",.18);tone(880,0.13,.14,"square",.18);tone(1320,0.26,.3,"square",.2);},
   wrong(){tone(160,0,.45,"sawtooth",.3,90);tone(110,0.1,.4,"square",.15);},
   correct(){[523,659,784,1047].forEach((f,i)=>tone(f,i*.09,.28,"triangle",.25));},
+  dd(){[392,523,659,784,659,784,1047,1319].forEach((f,i)=>tone(f,i*.11,.32,"sawtooth",.16));},
 };
 function sound(kind){ if(muted||!actx) return; unlockAudio(); try{SOUNDS[kind]();}catch(e){} }
 const FX={open:"#ff2020",up:"#00c853",wrong:"#777",correct:"#FFCC00"};
@@ -144,6 +150,7 @@ function alerts(prev,st){
   const mineOf=s=>(s.buzz_queue||[]).find(x=>x.team_id===me.team_id);
   const pm=mineOf(prev), nm=mineOf(st);
   const clue=st.current_clue&&st.current_clue.id, pclue=prev.current_clue&&prev.current_clue.id;
+  if(clue&&st.dd&&st.dd.phase==="splash"&&clue!==pclue){ sound("dd"); flashFx("open"); vibrate([150,80,150,80,300]); }
   if(clue&&st.buzzer.open&&(clue!==pclue||!prev.buzzer.open)&&!nm){ sound("open"); flashFx("open"); vibrate(80); }
   if(nm&&nm.status==="active"&&!(pm&&pm.status==="active"&&pclue===clue)){ sound("up"); flashFx("up"); vibrate([200,100,200]); }
   if(nm&&nm.status==="wrong"&&!(pm&&pm.status==="wrong")){ sound("wrong"); flashFx("wrong"); vibrate([300]); }
@@ -235,6 +242,14 @@ function render(){
     renderFJ(); return;
   }
   if($("fj").style.display==="flex"){ $("fj").style.display="none"; if(me) $("buzzwrap").style.display="flex"; }
+  if(st.dd){
+    const b=$("buzz"); b.className="locked ddsplash";
+    b.textContent="DAILY DOUBLE!";
+    const who=st.dd.team?st.dd.team:"A team";
+    flash(st.dd.phase==="splash"?who+" is playing the Daily Double…":who+" is answering the Daily Double"+(st.dd.wager!=null?" for $"+st.dd.wager:"")+".");
+    {const t0=st.teams.find(x=>x.id===me.team_id);if(t0)$("tscore").textContent=(t0.score<0?"-$":"$")+Math.abs(t0.score);}
+    return;
+  }
   const t=st.teams.find(x=>x.id===me.team_id);if(t)$("tscore").textContent=(t.score<0?"-$":"$")+Math.abs(t.score);
   const b=$("buzz"),q=st.buzz_queue||[],mine=q.find(x=>x.team_id===me.team_id);
   if(!st.current_clue){b.className="locked";b.textContent="WAIT";flash(st.round_label+" — waiting for a clue…");return;}

@@ -9,7 +9,7 @@ const wrap = (fn) => async (args) => {
   catch (e) { return { isError: true, content: [{ type: "text", text: "Error: " + e.message }] }; }
 };
 
-export const TOOL_NAMES = ["create_game", "get_board", "select_clue", "buzz", "resolve_clue", "score", "advance_round", "get_state", "register_team", "set_buzzer", "submit_wager", "submit_answer", "fj_show_clue", "fj_timer", "fj_close", "fj_reveal_next", "fj_judge", "round_back", "reopen_clue"];
+export const TOOL_NAMES = ["create_game", "get_board", "select_clue", "buzz", "resolve_clue", "score", "advance_round", "get_state", "register_team", "set_buzzer", "submit_wager", "submit_answer", "fj_show_clue", "fj_timer", "fj_close", "fj_reveal_next", "fj_judge", "round_back", "reopen_clue", "set_dd_wager"];
 
 // MCP tools wrap the same Games/Room methods the REST layer uses.
 export function buildMcpServer(games, { publicUrl } = {}) {
@@ -33,7 +33,7 @@ export function buildMcpServer(games, { publicUrl } = {}) {
   server.registerTool("get_board", {
     description: "A game's board for the current (or given) round: categories, values, used flags. With a valid moderator_token it also includes clue text and correct responses.",
     inputSchema: { game_code, moderator_token: moderator_token.optional(), round: z.enum(["jeopardy", "double", "final"]).optional() },
-  }, wrap(({ game_code, moderator_token, round }) => { const r = games.get(game_code); return r.board({ round, answers: true }); }));
+  }, wrap(({ game_code, moderator_token, round }) => { const r = games.get(game_code); return r.board({ round, answers: true, dd: true }); }));
 
   server.registerTool("select_clue", {
     description: "Moderator: open a clue for buzzing. category = name (case-insensitive, partial ok), id, or 0-based column; value = dollar value (omit both in Final Jeopardy). Returns the clue and its correct response.",
@@ -68,7 +68,7 @@ export function buildMcpServer(games, { publicUrl } = {}) {
   server.registerTool("get_state", {
     description: "Full snapshot of a game: round, board, current clue, buzzer/lockout, buzz queue, active team, scores, and fj (Final Jeopardy phase fj_category/fj_clue/fj_reveal/fj_done, timer, per-team wagered/answered flags). With moderator_token: moderator_token.optional(), includes clue text, correct responses, and hidden FJ wagers/answers.",
     inputSchema: { game_code, moderator_token: moderator_token.optional() },
-  }, wrap(({ game_code, moderator_token }) => { const r = games.get(game_code); return r.state({ answers: true }); }));
+  }, wrap(({ game_code, moderator_token }) => { const r = games.get(game_code); const st = r.state({ answers: true }); st.dd = r.ddInfo(true); st.daily_doubles = r.dailyDoubles(); return st; }));
 
   server.registerTool("register_team", {
     description: "Join a game as a team. Returns team_id and the team's session token.",
@@ -120,6 +120,11 @@ export function buildMcpServer(games, { publicUrl } = {}) {
     description: "Moderator: mark a played or skipped clue unused again so it can be selected. No score change.",
     inputSchema: { game_code, clue_id: z.number().int() },
   }, wrap(({ game_code, clue_id }) => mod(game_code).unuseClue(clue_id)));
+
+  server.registerTool("set_dd_wager", {
+    description: "Moderator: for the Daily Double in play, set the responding team (optional; defaults to the team in control / previously chosen) and the wager (whole dollars, min $5, max = max(team score, round top value)). Reveals the DD clue. Then resolve_clue correct/incorrect applies +/- the wager to that team only; skip = no change.",
+    inputSchema: { game_code, wager: z.number().int(), team: z.union([z.string(), z.number()]).optional() },
+  }, wrap(({ game_code, wager, team }) => mod(game_code).setDDWager({ team, wager })));
 
   return server;
 }

@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
-import { seedGame } from "./db.js";
+import { seedGame, assignDailyDoubles } from "./db.js";
 
 export const ROUNDS = ["jeopardy", "double", "final"];
 export const LOCKOUT_MS = Number(process.env.LOCKOUT_MS || 800);
@@ -63,6 +63,7 @@ export class Games extends EventEmitter {
 export class Room {
   constructor(db, id, code, modToken, emit) {
     this.db = db; this.id = id; this.code = code; this.modToken = modToken; this.emitChange = emit; this.lockTimer = null;
+    try { assignDailyDoubles(db, id); } catch (e) { console.error("daily double assignment failed", e); }
   }
 
   // ---------- auth ----------
@@ -110,9 +111,9 @@ export class Room {
   }
 
   // ---------- board ----------
-  board({ round = this.round, answers = false } = {}) {
+  board({ round = this.round, answers = false, dd = false } = {}) {
     const cats = this.db.prepare("SELECT id, name, position FROM categories WHERE game_id=? AND round=? ORDER BY position").all(this.id, round);
-    const clueStmt = this.db.prepare("SELECT id, value, clue, answer, used FROM clues WHERE category_id=? ORDER BY value");
+    const clueStmt = this.db.prepare("SELECT id, value, clue, answer, used, daily_double FROM clues WHERE category_id=? ORDER BY value");
     const current = this.currentClueId;
     return {
       game_code: this.code, round,
@@ -121,6 +122,7 @@ export class Room {
         clues: clueStmt.all(c.id).map(q => {
           const o = { id: q.id, value: q.value, used: !!q.used, current: q.id === current };
           if (answers) { o.clue = q.clue; o.answer = q.answer; }
+          if (dd && q.daily_double) o.daily_double = true;
           return o;
         }),
       })),
@@ -135,7 +137,11 @@ export class Room {
   currentClue({ answers = false } = {}) {
     const id = this.currentClueId; if (!id) return null;
     const q = this.clueRow(id); if (!q) return null;
-    const o = { id: q.id, round: q.round, category: q.category, value: q.value, clue: q.clue, status: this.meta("clue_status") || "open" };
+    const status = this.meta("clue_status") || "open";
+    const splash = status === "dd_splash";
+    const o = { id: q.id, round: q.round, category: q.category, value: q.value, clue: splash ? "" : q.clue, status };
+    if (q.daily_double) o.daily_double = true;
+    if (splash) { o.hidden = true; return o; }
     if (q.image) o.image = "/games/" + this.code + "/clue/" + q.id + "/image";
     if (answers) o.answer = q.answer;
     return o;
@@ -170,6 +176,15 @@ export class Room {
     this.setMeta("lock_until", null);
     this.db.prepare("DELETE FROM buzzes WHERE clue_id=?").run(q.id);
     this.setMeta("last_outcome", null);
+    for (const k of ["dd_team_id", "dd_wager"]) this.setMeta(k, null);
+    if (q.daily_double && round !== "final") {
+      // Daily Double: splash first, no buzzer; responder = team in control (mod can override)
+      this.setMeta("clue_status", "dd_splash");
+      const ctl = this.controlTeamId();
+      if (ctl) this.setMeta("dd_team_id", ctl);
+      this.changed("daily_double", { clue_id: q.id });
+      return this.currentClue();
+    }
     if (round === "final" && ["fj_category", null].includes(this.meta("fj_phase"))) {
       this.setMeta("fj_phase", "fj_clue");
       this.setMeta("fj_answers", "open");
@@ -194,6 +209,7 @@ export class Room {
     if (!t) throw new GameError("unknown team token for game " + this.code + " — join first", 401);
     const ts = Date.now();
     const clueId = this.currentClueId;
+    if (clueId && String(this.meta("clue_status") || "").startsWith("dd_")) throw new GameError("Daily Double: no buzzing", 409);
     if (!clueId || this.meta("clue_status") !== "open") throw new GameError("buzzer closed: no clue is open", 409);
     const prior = this.db.prepare("SELECT status FROM buzzes WHERE clue_id=? AND team_id=?").get(clueId, t.id);
     if (prior) throw new GameError(prior.status === "wrong" ? "you already answered this one wrong" : "already buzzed for this clue", 409);
@@ -233,6 +249,7 @@ export class Room {
     if (!clueId) throw new GameError("no clue in play", 409);
     const q = this.clueRow(clueId);
     if (!["correct", "incorrect", "skip"].includes(result)) throw new GameError("result must be correct, incorrect or skip");
+    if (q.daily_double && q.round !== "final" && String(this.meta("clue_status") || "").startsWith("dd_")) return this.resolveDD(q, result);
     if (result === "skip") { const c = this.closeClue(clueId, "skipped"); return { result, clue_closed: true, ...c }; }
 
     const active = this.activeBuzz();
@@ -242,6 +259,7 @@ export class Room {
     if (!Number.isFinite(value)) throw new GameError("bad amount");
 
     if (result === "correct") {
+      this.setMeta("control_team_id", teamRow.id);
       this.applyScore(teamRow.id, value, "correct", clueId);
       this.db.prepare("UPDATE buzzes SET status='correct' WHERE clue_id=? AND team_id=?").run(clueId, teamRow.id);
       this.setMeta("last_outcome", JSON.stringify({ clue_id: clueId, team_id: teamRow.id, result: "correct", ts: Date.now() }));
@@ -280,9 +298,81 @@ export class Room {
     return { closed_clue: { id: q.id, category: q.category, value: q.value, clue: q.clue, answer: q.answer }, reason };
   }
 
+  // ---------- Daily Doubles ----------
+  // Team in control = last team to answer correctly (in this game).
+  controlTeamId() {
+    const v = Number(this.meta("control_team_id") || 0);
+    return v && this.db.prepare("SELECT 1 FROM teams WHERE id=? AND game_id=?").get(v, this.id) ? v : null;
+  }
+  ddMaxWager(teamId) {
+    const top = this.db.prepare("SELECT MAX(clues.value) AS m FROM clues JOIN categories ON categories.id=clues.category_id WHERE categories.game_id=? AND categories.round=?").get(this.id, this.round)?.m || 0;
+    const score = teamId ? (this.db.prepare("SELECT score FROM teams WHERE id=?").get(teamId)?.score || 0) : 0;
+    return Math.max(score, top, 5);
+  }
+  // Moderator sets the DD responder and wager; the clue is then revealed.
+  setDDWager({ team, wager }) {
+    const clueId = this.currentClueId;
+    const q = clueId ? this.clueRow(clueId) : null;
+    if (!q || !q.daily_double || q.round === "final") throw new GameError("no Daily Double in play", 409);
+    if (this.meta("clue_status") === "closed") throw new GameError("Daily Double already closed", 409);
+    let teamId = this.meta("dd_team_id") ? Number(this.meta("dd_team_id")) : null;
+    if (team !== undefined && team !== null && team !== "") teamId = this.resolveTeam(team).id;
+    if (!teamId) throw new GameError("pick the team playing the Daily Double", 400);
+    const w = Number(wager);
+    if (!Number.isInteger(w)) throw new GameError("wager must be a whole number of dollars");
+    const max = this.ddMaxWager(teamId);
+    if (w < 5 || w > max) throw new GameError("wager must be between $5 and $" + max, 400);
+    this.setMeta("dd_team_id", teamId);
+    this.setMeta("dd_wager", w);
+    this.setMeta("clue_status", "dd_clue");
+    this.changed("dd_wager_set", { clue_id: clueId, team_id: teamId, wager: w });
+    return { game_code: this.code, clue: this.currentClue({ answers: true }), dd: this.ddInfo(true) };
+  }
+  resolveDD(q, result) {
+    const clueId = q.id;
+    if (result === "skip") { const c = this.closeClue(clueId, "skipped"); return { result, daily_double: true, delta: 0, clue_closed: true, ...c }; }
+    if (this.meta("clue_status") !== "dd_clue") throw new GameError("enter the Daily Double wager first (or skip)", 409);
+    const teamId = Number(this.meta("dd_team_id"));
+    const t = this.db.prepare("SELECT id, name FROM teams WHERE id=?").get(teamId);
+    if (!t) throw new GameError("Daily Double team missing", 409);
+    const w = Number(this.meta("dd_wager") || 0);
+    const delta = result === "correct" ? w : -w;
+    this.applyScore(t.id, delta, "daily_double_" + result, clueId);
+    if (result === "correct") this.setMeta("control_team_id", t.id);
+    this.setMeta("last_outcome", JSON.stringify({ clue_id: clueId, team_id: t.id, result, daily_double: true, ts: Date.now() }));
+    const closed = this.closeClue(clueId, "daily_double", false);
+    this.changed("resolved", { result, team_id: t.id });
+    return { result, daily_double: true, team_id: t.id, team: t.name, wager: w, delta, clue_closed: true, ...closed };
+  }
+  ddInfo(host = false) {
+    const id = this.currentClueId; if (!id) return null;
+    const q = this.clueRow(id);
+    if (!q || !q.daily_double || q.round === "final") return null;
+    const st = this.meta("clue_status") || "";
+    if (!st.startsWith("dd_")) return null;
+    const teamId = this.meta("dd_team_id") ? Number(this.meta("dd_team_id")) : null;
+    const t = teamId ? this.db.prepare("SELECT id, name, score FROM teams WHERE id=?").get(teamId) : null;
+    const wager = this.meta("dd_wager") !== null ? Number(this.meta("dd_wager")) : null;
+    const o = { phase: st === "dd_splash" ? "splash" : "clue", team_id: t ? t.id : null, team: t ? t.name : null, wager };
+    if (host) {
+      const ctl = this.controlTeamId();
+      o.control_team_id = ctl;
+      o.min_wager = 5;
+      o.max_wager = this.ddMaxWager(teamId || ctl);
+      o.teams = this.teams().map(x => ({ id: x.id, name: x.name, score: x.score, max_wager: this.ddMaxWager(x.id) }));
+    }
+    return o;
+  }
+  // Moderator-only: where the Daily Doubles are.
+  dailyDoubles() {
+    return this.db.prepare("SELECT clues.id, categories.round, categories.position, categories.name AS category, clues.value, clues.used, clues.daily_double FROM clues JOIN categories ON categories.id=clues.category_id WHERE categories.game_id=? AND clues.daily_double>0 ORDER BY categories.round, categories.position, clues.value").all(this.id)
+      .map(x => ({ clue_id: x.id, round: x.round, category: x.category, column: x.position, value: x.value, used: !!x.used, pinned: x.daily_double === 2 }));
+  }
+
   // Moderator opens/closes the buzzer for the clue in play without resolving it.
   setBuzzer({ open }) {
     if (!this.currentClueId) throw new GameError("no clue in play", 409);
+    if (String(this.meta("clue_status") || "").startsWith("dd_")) throw new GameError("Daily Double: the buzzer stays closed", 409);
     this.setMeta("clue_status", open ? "open" : "locked");
     this.changed(open ? "buzzer_opened" : "buzzer_closed", {});
     return { buzzer_open: !!open, clue: this.currentClue({ answers: true }) };
@@ -564,6 +654,8 @@ export class Room {
       round: this.round,
       round_label: { jeopardy: "Jeopardy!", double: "Double Jeopardy!", final: "Final Jeopardy!" }[this.round],
       board: this.board({ answers }),
+      dd: this.ddInfo(false),
+      control_team_id: this.controlTeamId(),
       current_clue: this.currentClue({ answers }),
       buzzer: { open: !!this.currentClueId && this.meta("clue_status") === "open", locked: lockUntil > now, lockout_until: lockUntil > now ? lockUntil : null, lockout_ms: LOCKOUT_MS },
       buzz_queue: this.buzzQueue(),

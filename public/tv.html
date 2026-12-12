@@ -62,13 +62,18 @@ html,body{height:100vh;height:100dvh}
  #joininfo{font-size:1.8vh}#joininfo b{font-size:2.4vh}
  #clue .text{font-size:5.5vh}
 }
-.clueimg{display:block;object-fit:contain;margin:1vh auto;max-width:92%;max-height:100%;min-height:0;flex:0 1 auto;border-radius:8px;background:#0003}
-#fjtv .clueimg{max-height:68vh}
+#ddsplash{display:none;flex-direction:column;align-items:center;justify-content:center;gap:2vh}
+#ddsplash .ddt{font-size:clamp(36px,16vh,200px);font-weight:900;color:#FFCC00;text-shadow:.6vh .6vh #000,-.3vh -.3vh #b8860b;letter-spacing:.04em;animation:ddpulse 1s ease-in-out infinite alternate}
+#ddsplash .dds{font-size:clamp(16px,5vh,56px);font-weight:800;color:#fff}
+@keyframes ddpulse{from{transform:scale(1)}to{transform:scale(1.07)}}
+.clueimg{;object-fit:contain;margin:1vh auto;max-width:92%;max-height:100%;min-height:0;flex:0 1 auto;border-radius:8px;background:#0003}
+.tile.ddmark{box-shadow:inset 0 0 0 .35vh rgba(255,204,0,.55)}
+.clueimg{display:blockmax-height:68vh}
 </style></head><body>
 <div id="app">
   <div id="top"><div id="round">JEOPARDY!</div><div id="gtitle" style="display:none;color:#FFCC00;font-size:2.8vh;font-weight:800;max-width:40vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div><div id="joininfo">JOIN: <span id="jurl"></span> · CODE <b id="jcode"></b></div><div id="status">connecting…</div><button id="mute" aria-label="mute sounds">🔔</button><img id="qr" alt=""></div>
   <div id="board"></div>
-  <div id="clue"><div class="meta"></div><img class="clueimg" id="clueimg" alt="" style="display:none"><div class="text"></div><div class="ans"></div></div>
+  <div id="clue"><div id="ddsplash"><div class="ddt">DAILY DOUBLE!</div><div class="dds"></div></div><div class="meta"></div><img class="clueimg" id="clueimg" alt="" style="display:none"><div class="text"></div><div class="ans"></div></div>
   <div id="ticker"><b>BUZZ ORDER:</b><span id="tk"></span></div>
   <div id="scores"></div>
 </div>
@@ -82,7 +87,8 @@ const code=(location.pathname.split("/")[2]||"").toUpperCase();
 if(!code){$("pick").style.display="flex";}else{$("jcode").textContent=code;$("jurl").textContent=location.host+"/join/"+code;$("qr").src="/games/"+code+"/qr.svg";}
 const money=v=>(v<0?"-$":"$")+Math.abs(v).toLocaleString();
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-let st=null,lastClose=0;
+let st=null,lastClose=0; const MODDD=new Set();
+window.addEventListener("message",e=>{ if(!EMBED||e.origin!==location.origin||!e.data||e.data.type!=="mod-dd") return; MODDD.clear(); (e.data.ids||[]).forEach(i=>MODDD.add(Number(i))); if(st) render(); });
 // sound: try autoplay right away; otherwise the overlay waits for the first click/keypress
 const EMBED=new URLSearchParams(location.search).get("embed")==="1";
 if(EMBED){ JSounds.play=()=>{}; JSounds.thinkStart=()=>{}; }
@@ -92,7 +98,7 @@ $("snd").onclick=()=>JSounds.unlock();
 JSounds.unlock();
 JSounds.muteButton($("mute"));
 if(EMBED){$("mute").style.display="none";$("snd").classList.add("hide");document.body.classList.add("embed");}
-const TV_SOUND={open:"tv_open",first_buzz:"tv_buzz",later_buzz:"tv_tick",correct:"tv_correct",wrong:"tv_wrong",round:"tv_round",
+const TV_SOUND={daily_double:"dd",open:"tv_open",first_buzz:"tv_buzz",later_buzz:"tv_tick",correct:"tv_correct",wrong:"tv_wrong",round:"tv_round",
   fj_clue:"tv_open",fj_time_up:"fj_timesup",fj_reveal:"fj_sting",fj_reveal_step:"fj_reveal",fj_done:"fj_winner"};
 function tvSounds(prev,next){
   for(const ev of JSounds.detect(prev,next)) if(TV_SOUND[ev]) JSounds.play(TV_SOUND[ev]);
@@ -161,10 +167,16 @@ function render(){
     for(let r=0;r<5;r++)for(const c of cats){const q=c.clues[r];h+='<div class="tile'+(q&&q.used?" used":"")+(q&&q.current?" current":"")+'" data-cat="'+c.position+'" data-val="'+(q?q.value:"")+'" data-id="'+(q?q.id:"")+'">'+(q?"$"+q.value:"")+'</div>';}
     b.innerHTML=h;
     if(EMBED) b.querySelectorAll('.tile:not(.used):not(.current)').forEach(el=>{el.style.cursor='pointer';el.onclick=()=>parent.postMessage({type:'mod-select',category:Number(el.dataset.cat),value:Number(el.dataset.val)},location.origin);});
-    if(EMBED) b.querySelectorAll('.tile.used').forEach(el=>{el.style.cursor='pointer';el.onclick=()=>parent.postMessage({type:'mod-reopen',id:Number(el.dataset.id)},location.origin);});
+    if(EMBED&&MODDD.size) b.querySelectorAll('.tile').forEach(el=>{ if(MODDD.has(Number(el.dataset.id))) el.classList.add('ddmark'); });
+  if(EMBED) b.querySelectorAll('.tile.used').forEach(el=>{el.style.cursor='pointer';el.onclick=()=>parent.postMessage({type:'mod-reopen',id:Number(el.dataset.id)},location.origin);});
   }
   const cl=$("clue");
-  if(st.current_clue){cl.style.display="flex";$("board").style.display="none";cl.querySelector(".meta").textContent=st.current_clue.category+(st.round==="final"?"":" — $"+st.current_clue.value);cl.querySelector(".text").textContent=st.current_clue.clue;setImg(st.current_clue.image);cl.querySelector(".ans").textContent="";}
+  const ddSplash=!!(st.current_clue&&st.dd&&st.dd.phase==="splash");
+  $("ddsplash").style.display=ddSplash?"flex":"none";
+  ["meta","text"].forEach(k=>cl.querySelector("."+k).style.display=ddSplash?"none":"");
+  if(ddSplash){ $("ddsplash").querySelector(".dds").textContent=(st.dd.team?st.dd.team+" plays":"")+(st.current_clue.category?" · "+st.current_clue.category:""); }
+  if(ddSplash){ setImg(null); cl.style.display="flex"; $("board").style.display="none"; }
+  else if(st.current_clue){cl.style.display="flex";$("board").style.display="none";cl.querySelector(".meta").textContent=st.current_clue.category+(st.round==="final"?"":" — $"+st.current_clue.value);cl.querySelector(".text").textContent=st.current_clue.clue;setImg(st.current_clue.image);cl.querySelector(".ans").textContent="";}
   else { cl.style.display="none"; $("board").style.display=""; } // no post-close hold: back to the board as soon as a clue is resolved or skipped
   const q=st.buzz_queue||[];
   $("tk").innerHTML=q.length?q.map(x=>'<span class="b '+x.status+'">'+x.position+". "+esc(x.team)+'</span>').join(" "):(st.current_clue?(st.buzzer.open?" buzzers open…":""):" —");

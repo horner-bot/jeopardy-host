@@ -62,6 +62,7 @@ app.get("/games/:code/state", h((req) => {
   const r = room(req); const st = r.state({ answers: true }); // friendly-game mode: host view for everyone
   const tok = req.query.token; const t = tok ? r.teamByToken(tok) : null;
   if (t && st.fj && !r.isModerator(modToken(req))) st.fj = r.fjPublic(false, t.id);
+  if (req.query.mod === "1") { st.dd = r.ddInfo(true); st.daily_doubles = r.dailyDoubles(); }
   return st;
 }));
 app.get("/games/:code/me", h((req) => { const t = room(req).teamByToken(req.query.token || bearer(req)); if (!t) throw new GameError("unknown token", 404); return t; }));
@@ -72,7 +73,7 @@ app.get("/games/:code/clue/:id/image", (req, res) => { try {
   if (!q || !q.image) { return res.status(404).json({ error: "no image" }); }
   const isFinal = q.round === "final";
   const fjShown = isFinal && r.round === "final" && r.fjPhase !== "fj_category";
-  const visible = isFinal ? fjShown : (q.id === r.currentClueId || !!q.used);
+  const visible = isFinal ? fjShown : ((q.id === r.currentClueId && r.meta("clue_status") !== "dd_splash") || !!q.used);
   if (!visible) { return res.status(404).json({ error: "image not revealed yet" }); }
   res.set("Cache-Control", "no-store");
   const img = q.image;
@@ -100,6 +101,10 @@ app.post("/games/:code/clue/resolve", h((req) => {
   return modRoom(req).resolveClue({ result, amount: b.amount, team: b.team ?? b.team_id });
 }));
 app.post("/games/:code/round/advance", h((req) => modRoom(req).advanceRound()));
+// Daily Double: moderator sets responder + wager, then the clue is revealed.
+app.post("/games/:code/dd/wager", h((req) => { const b = req.body || {}; return modRoom(req).setDDWager({ team: b.team ?? b.team_id, wager: b.wager }); }));
+// Moderator-only view: Daily Double locations (never included in public state / board / WS pushes).
+app.get("/games/:code/mod/daily-doubles", h((req) => ({ game_code: room(req).code, daily_doubles: room(req).dailyDoubles() })));
 app.post("/games/:code/round/back", h((req) => modRoom(req).backRound()));
 app.post("/games/:code/clues/:id/unuse", h((req) => modRoom(req).unuseClue(req.params.id)));
 // ---- Final Jeopardy ----
