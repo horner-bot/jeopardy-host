@@ -78,6 +78,7 @@ if(!code){$("pick").style.display="flex";}else{$("jcode").textContent=code;$("ju
 const money=v=>(v<0?"-$":"$")+Math.abs(v).toLocaleString();
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 let st=null,lastClose=0;
+const HOLD_MS=2500; // how long the TV holds a closed clue + answer before returning to the board
 // sound: try autoplay right away; otherwise the overlay waits for the first click/keypress
 const EMBED=new URLSearchParams(location.search).get("embed")==="1";
 if(EMBED){ JSounds.play=()=>{}; JSounds.thinkStart=()=>{}; }
@@ -159,7 +160,7 @@ function render(){
   }
   const cl=$("clue");
   if(st.current_clue){cl.style.display="flex";cl.querySelector(".meta").textContent=st.current_clue.category+(st.round==="final"?"":" — $"+st.current_clue.value);cl.querySelector(".text").textContent=st.current_clue.clue;setImg(st.current_clue.image);cl.querySelector(".ans").textContent="";}
-  else if(st.last_clue&&Date.now()-lastClose<6000){cl.style.display="flex";cl.querySelector(".meta").textContent=st.last_clue.category;cl.querySelector(".text").textContent=st.last_clue.clue;setImg(st.last_clue.image);cl.querySelector(".ans").textContent=st.last_clue.answer;setTimeout(()=>st&&render(),6100);}
+  else if(st.last_clue&&Date.now()-lastClose<HOLD_MS){cl.style.display="flex";cl.querySelector(".meta").textContent=st.last_clue.category;cl.querySelector(".text").textContent=st.last_clue.clue;setImg(st.last_clue.image);cl.querySelector(".ans").textContent=st.last_clue.answer;setTimeout(()=>st&&render(),HOLD_MS+100);}
   else cl.style.display="none";
   const q=st.buzz_queue||[];
   $("tk").innerHTML=q.length?q.map(x=>'<span class="b '+x.status+'">'+x.position+". "+esc(x.team)+'</span>').join(" "):(st.current_clue?(st.buzzer.open?" buzzers open…":""):" —");
