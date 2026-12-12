@@ -89,4 +89,4 @@ $("buzz").addEventListener("pointerdown",async e=>{e.preventDefault();if(!me||!s
   if(navigator.vibrate)navigator.vibrate(60);
   try{const r=await api("/games/"+code+"/buzz",{token:me.token});flash(r.position===1?"First in!":"Buzzed: #"+r.position);}catch(err){flash(err.message);}});
 show();
-<\/script></body></html>
+</script></body></html>

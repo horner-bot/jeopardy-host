@@ -82,4 +82,4 @@ function render(){
   $("scores").innerHTML=st.teams.map(t=>'<div class="team'+(t.id===up?" up":"")+'"><div class="n">'+esc(t.name)+'</div><div class="s'+(t.score<0?" neg":"")+'">'+money(t.score)+'</div></div>').join("")||'<div style="padding:1vh;font-size:2.4vh">Scan in at '+esc(location.origin)+'/ to register your team</div>';
 }
 if(code)connect();
-<\/script></body></html>
+</script></body></html>

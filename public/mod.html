@@ -98,4 +98,4 @@ $("advance").onclick=()=>{if(confirm("Advance to the next round?"))call("/round/
   if(!tok||!(await fetch("/games/"+code+"/board",{headers:{"x-moderator-token":tok}}).then(r=>r.json())).categories?.[0]?.clues?.[0]?.answer){$("nomod").style.display="block";$("main").style.display="none";}
   refresh();connect();
 })();
-<\/script></body></html>
+</script></body></html>
