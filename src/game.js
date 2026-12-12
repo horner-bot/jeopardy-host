@@ -23,7 +23,9 @@ export class Games extends EventEmitter {
 
   normalize(code) { return String(code ?? "").trim().toUpperCase(); }
 
-  create() {
+  create({ seed } = {}) {
+    const title = seed?.name || null;
+    if (seed) { const { name, ...rounds } = seed; seed = rounds; }
     let code;
     for (let i = 0; i < 200; i++) {
       const len = i < 100 ? CODE_LEN : CODE_LEN + 1;
@@ -33,7 +35,8 @@ export class Games extends EventEmitter {
     const moderator_token = crypto.randomBytes(24).toString("base64url");
     const { lastInsertRowid } = this.db.prepare("INSERT INTO games (code, mod_token, created_at) VALUES (?,?,?)")
       .run(code, moderator_token, Date.now());
-    seedGame(this.db, Number(lastInsertRowid));
+    seedGame(this.db, Number(lastInsertRowid), seed ? { seed } : {});
+    if (title) this.db.prepare("INSERT OR REPLACE INTO game_meta (game_id, key, value) VALUES (?,?,?)").run(Number(lastInsertRowid), "title", title);
     const room = this.get(code);
     this.emit("created", { code });
     return { code, moderator_token, game_id: room.id };
@@ -64,7 +67,7 @@ export class Room {
 
   // ---------- auth ----------
   isModerator(token) { return !!token && (eq(token, this.modToken) || (HOST_TOKEN && eq(token, HOST_TOKEN))); }
-  requireModerator(token) { if (!this.isModerator(token)) throw new GameError("moderator token required for game " + this.code, 401); }
+  requireModerator(token) { /* friendly-game mode: moderator token gate removed; tokens are accepted but ignored */ }
 
   // ---------- meta ----------
   meta(key) { return this.db.prepare("SELECT value FROM game_meta WHERE game_id=? AND key=?").get(this.id, key)?.value ?? null; }
@@ -274,6 +277,14 @@ export class Room {
     const q = this.clueRow(clueId);
     if (emit) this.changed("clue_closed", { clue_id: clueId, reason });
     return { closed_clue: { id: q.id, category: q.category, value: q.value, clue: q.clue, answer: q.answer }, reason };
+  }
+
+  // Moderator opens/closes the buzzer for the clue in play without resolving it.
+  setBuzzer({ open }) {
+    if (!this.currentClueId) throw new GameError("no clue in play", 409);
+    this.setMeta("clue_status", open ? "open" : "locked");
+    this.changed(open ? "buzzer_opened" : "buzzer_closed", {});
+    return { buzzer_open: !!open, clue: this.currentClue({ answers: true }) };
   }
 
   // ---------- scoring ----------
@@ -502,9 +513,12 @@ export class Room {
     return out;
   }
 
-  reseed({ wipeTeams = false } = {}) {
+  reseed({ wipeTeams = false, seed } = {}) {
+    const title = seed?.name || null;
+    if (seed) { const { name, ...rounds } = seed; seed = rounds; }
     this.clearLock();
-    seedGame(this.db, this.id, { wipeTeams });
+    seedGame(this.db, this.id, seed ? { wipeTeams, seed } : { wipeTeams });
+    this.setMeta("title", title);
     this.changed("reseeded");
     return { game_code: this.code, ok: true };
   }
@@ -517,6 +531,7 @@ export class Room {
     const last = lastId && !this.currentClueId ? this.clueRow(Number(lastId)) : null;
     return {
       game_code: this.code,
+      name: this.meta("title"),
       round: this.round,
       round_label: { jeopardy: "Jeopardy!", double: "Double Jeopardy!", final: "Final Jeopardy!" }[this.round],
       board: this.board({ answers }),

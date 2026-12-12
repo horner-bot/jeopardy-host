@@ -10,7 +10,7 @@ Lean Jeopardy! game server built with **Node 24, Express, `ws`, SQLite (`node:sq
 | `/tv/:code` | TV board in the classic blue and gold. It has a 6×5 grid with used tiles blanked, the current clue full-screen, the answer shown for 6 s after a clue resolves, a buzz-order ticker, a score strip, the join code and a QR. It updates live over WebSocket. `/tv` asks for a code. |
 | `/mcp` | MCP server. The AI host (Grok) uses it to create or moderate games. |
 
-> Every new game is seeded from a **SILLY EXAMPLE** board (placeholder categories). Edit `src/seed-data.js` to change it.
+> Every new game is seeded from a **SILLY EXAMPLE** board (placeholder categories) unless you supply your own board. Board content is **data**: send a JSON board to `POST /api/games` and no redeploy is needed. See [Custom boards](#custom-boards-board-content-is-data).
 
 Deployed (main): https://mieweb-jeopardy-host-main.os.mieweb.org
 
@@ -31,6 +31,54 @@ npm test       # end-to-end smoke test on a temp DB
 | `LOCKOUT_MS` | `800` | Buzz lockout window after the first buzz |
 | `GAME_CODE_LENGTH` | `4` | Join code length (letters A–Z without I and O) |
 
+## Custom boards (board content is data)
+
+`POST /api/games` takes a JSON board in the same shape as `SEED` in `src/seed-data.js`:
+
+```
+{
+  "jeopardy": [
+    { "name": "Category 1", "clues": [
+      [200, "Clue text", "What is the response?"],
+      [400, "…", "…"], [600, "…", "…"], [800, "…", "…"], [1000, "…", "…"] ] }
+    // … exactly 6 categories
+  ],
+  "double": [ /* exactly 6 categories, 5 clues each, same shape */ ],
+  "final":  [ { "name": "Final category", "clues": [ [0, "Final clue", "Final response"] ] } ]
+}
+```
+
+Rules (anything else is a `400` listing every problem`:
+- `jeopardy`, `double` and `final` are all required.
+- `jeopardy` and `double` have exactly 6 categories, each with exactly 5 clues.
+- `final` has exactly 1 category with exactly 1 clue.
+- Each clue is `[value, clue, response]`: `value` is a number, and `clue` and `response` are non-empty strings. Category names are non-empty strings.
+- An optional top-level `"name"` (string, up to 120 characters) sets the game title, e.g. `"Ashley's Birthday Roast"`. It is stored with the game, returned as `name` by `GET /games/:code/state`, and shown in the TV header, the moderator header and on the phone join page. It is stripped before the rounds are seeded.
+- Other unknown top-level keys are rejected. A wrapper `{"board": {…}}` is also accepted.
+- Request bodies may be up to 1 MB.
+
+```sh
+U=https://jeopardy-host.os.mieweb.org
+# new game from a board file
+curl -s -X POST $U/api/games -H 'content-type: application/json' --data @my-board.json
+# replace an existing game's board in place (same code`
+curl -s -X POST $U/games/ABCD/reseed -H 'content-type: application/json' --data @my-board.json
+# back to the example board
+curl -s -X POST $U/games/ABCD/reseed
+```
+
+`POST /game/create` (and `/games`` with no body still creates a game with the example board. The MCP `create_game` tool takes an optional `board` argument with the same shape.
+
+### Moderator view modes
+
+`/mod/:code` has a mode switch (Controls | Combined | Board focus), saved in `localStorage` as `jeopardy_view`. The default is Combined.
+- **Controls**: the original moderator controls.
+- **Combined**: the TV board (embedded `/tv/:code?embed=1`, which makes no sound of its own) beside the controls on wide screens, stacked above them on narrow screens.
+- **Board focus**: the TV board fills the screen. A compact bar at the bottom has Correct, Incorrect, Skip/close, Open/Close buzzer and the answer. A small bar at the top holds the mode switch, a Panels drawer (join QR, buzz queue, scores) and Tap to reveal answer.
+- In Combined and Board focus, tapping an unused tile on the embedded board opens that clue.
+
+The correct answer is hidden behind **Tap to reveal answer** in every mode and is hidden again when the next clue starts. It never appears in the board area.
+
 ## REST API
 
 Moderator endpoints need that game's moderator token, sent as `x-moderator-token: <token>`, `Authorization: Bearer <token>`, or `"moderator_token"` in the body.
@@ -48,7 +96,9 @@ Moderator endpoints need that game's moderator token, sent as `x-moderator-token
 | POST | `/games/:code/clue/resolve` | `{"result":"correct"\|"incorrect"\|"skip"}` | moderator. correct: +value and the clue closes. incorrect: −value and the **next team in the queue is auto-promoted**. Optional `amount` (wagers) and `team` (Final Jeopardy). |
 | POST | `/games/:code/score` | `{"team":"Team"\|id,"delta":-200}` | moderator |
 | POST | `/games/:code/round/advance` | | moderator. jeopardy → double → final |
-| POST | `/games/:code/reseed` | `{"wipe_teams":true}` | moderator. Reload the example board |
+| POST | `/api/games` | board JSON (see below) | anyone. Creates a new game seeded from the supplied board. `201` with `{code, moderator_token, game_id, urls}`; `400 {error:"invalid board", errors:[…]}` if invalid |
+| POST | `/games/:code/reseed` | `{"wipe_teams":true}` and/or a board JSON | moderator. Reload the example board, or replace this game board in place with the supplied board (scores reset) |
+| POST | `/games/:code/buzzer` | `{"open":true\|false}` | moderator. Open or close the buzzer for the clue in play without resolving it |
 | GET | `/games/:code/qr.svg` | | QR code for `/join/:code` |
 | GET | `/healthz` | | liveness |
 

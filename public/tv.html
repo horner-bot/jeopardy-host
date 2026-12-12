@@ -48,9 +48,18 @@ html,body{margin:0;height:100%;background:#000;color:#fff;font-family:"Swiss 911
 #fjtv .good{color:#7CFC9A}#fjtv .bad{color:#ff7b7b}
 #fjtv table{font-size:4.5vh;border-collapse:collapse}#fjtv td{padding:.6vh 3vw}
 #fjtv .win{color:#FFCC00;font-size:7vh;font-weight:900}
+.embed .tile:not(.used):not(.current):hover{outline:.5vh solid #FFCC00}
+@media(max-width:700px){
+ #board{grid-template-columns:repeat(6,minmax(0,1fr))}
+ .cat{font-size:1.5vh;padding:.3vh;overflow-wrap:anywhere;hyphens:auto}
+ .tile{font-size:3.6vh}
+ #top{flex-wrap:wrap;gap:.4vh}
+ #joininfo{font-size:1.8vh}#joininfo b{font-size:2.4vh}
+ #clue .text{font-size:5.5vh}
+}
 </style></head><body>
 <div id="app">
-  <div id="top"><div id="round">JEOPARDY!</div><div id="joininfo">JOIN: <span id="jurl"></span> · CODE <b id="jcode"></b></div><div id="status">connecting…</div><button id="mute" aria-label="mute sounds">🔔</button><img id="qr" alt=""></div>
+  <div id="top"><div id="round">JEOPARDY!</div><div id="gtitle" style="display:none;color:#FFCC00;font-size:2.8vh;font-weight:800;max-width:40vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div><div id="joininfo">JOIN: <span id="jurl"></span> · CODE <b id="jcode"></b></div><div id="status">connecting…</div><button id="mute" aria-label="mute sounds">🔔</button><img id="qr" alt=""></div>
   <div id="board"></div>
   <div id="ticker"><b>BUZZ ORDER:</b><span id="tk"></span></div>
   <div id="scores"></div>
@@ -68,11 +77,14 @@ const money=v=>(v<0?"-$":"$")+Math.abs(v).toLocaleString();
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 let st=null,lastClose=0;
 // sound: try autoplay right away; otherwise the overlay waits for the first click/keypress
+const EMBED=new URLSearchParams(location.search).get("embed")==="1";
+if(EMBED){ JSounds.play=()=>{}; JSounds.thinkStart=()=>{}; }
 const hideSnd=()=>$("snd").classList.add("hide");
 JSounds.onUnlock(hideSnd);
 $("snd").onclick=()=>JSounds.unlock();
 JSounds.unlock();
 JSounds.muteButton($("mute"));
+if(EMBED){$("mute").style.display="none";$("snd").classList.add("hide");document.body.classList.add("embed");}
 const TV_SOUND={open:"tv_open",first_buzz:"tv_buzz",later_buzz:"tv_tick",correct:"tv_correct",wrong:"tv_wrong",round:"tv_round",
   fj_clue:"tv_open",fj_time_up:"fj_timesup",fj_reveal:"fj_sting",fj_reveal_step:"fj_reveal",fj_done:"fj_winner"};
 function tvSounds(prev,next){
@@ -129,6 +141,7 @@ function fjTvClock(){
 function render(){
   renderFJTV();
   $("round").textContent=st.round_label.toUpperCase();
+  $("gtitle").textContent=st.name||""; $("gtitle").style.display=st.name?"":"none"; if(st.name) document.title=st.name+" — TV";
   const b=$("board");
   if(st.round==="final"){
     const cat=st.board.categories[0];
@@ -137,8 +150,9 @@ function render(){
   } else {
     b.style.gridTemplateRows="";
     const cats=st.board.categories;let h=cats.map(c=>'<div class="cat">'+esc(c.name)+'</div>').join("");
-    for(let r=0;r<5;r++)for(const c of cats){const q=c.clues[r];h+='<div class="tile'+(q&&q.used?" used":"")+(q&&q.current?" current":"")+'">'+(q?"$"+q.value:"")+'</div>';}
+    for(let r=0;r<5;r++)for(const c of cats){const q=c.clues[r];h+='<div class="tile'+(q&&q.used?" used":"")+(q&&q.current?" current":"")+'" data-cat="'+c.position+'" data-val="'+(q?q.value:"")+'">'+(q?"$"+q.value:"")+'</div>';}
     b.innerHTML=h;
+    if(EMBED) b.querySelectorAll('.tile:not(.used):not(.current)').forEach(el=>{el.style.cursor='pointer';el.onclick=()=>parent.postMessage({type:'mod-select',category:Number(el.dataset.cat),value:Number(el.dataset.val)},location.origin);});
   }
   const cl=$("clue");
   if(st.current_clue){cl.style.display="flex";cl.querySelector(".meta").textContent=st.current_clue.category+(st.round==="final"?"":" — $"+st.current_clue.value);cl.querySelector(".text").textContent=st.current_clue.clue;cl.querySelector(".ans").textContent="";}

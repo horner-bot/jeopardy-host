@@ -1,3 +1,4 @@
+import { validateBoard } from "./board-validate.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
@@ -8,33 +9,35 @@ const wrap = (fn) => async (args) => {
   catch (e) { return { isError: true, content: [{ type: "text", text: "Error: " + e.message }] }; }
 };
 
-export const TOOL_NAMES = ["create_game", "get_board", "select_clue", "buzz", "resolve_clue", "score", "advance_round", "get_state", "register_team", "submit_wager", "submit_answer", "fj_show_clue", "fj_timer", "fj_close", "fj_reveal_next", "fj_judge"];
+export const TOOL_NAMES = ["create_game", "get_board", "select_clue", "buzz", "resolve_clue", "score", "advance_round", "get_state", "register_team", "set_buzzer", "submit_wager", "submit_answer", "fj_show_clue", "fj_timer", "fj_close", "fj_reveal_next", "fj_judge"];
 
 // MCP tools wrap the same Games/Room methods the REST layer uses.
 export function buildMcpServer(games, { publicUrl } = {}) {
   const server = new McpServer({ name: "jeopardy-host", version: "0.2.0" });
   const game_code = z.string().min(3).max(8).describe("Game join code, e.g. ABCD (case-insensitive)");
-  const moderator_token = z.string().describe("Moderator token returned by create_game");
+  const moderator_token = z.string().describe("Optional. Ignored: friendly-game mode needs no moderator token.");
   const team = z.union([z.string(), z.number()]).describe("Team id, team name, or team token");
   const mod = (code, tok) => { const r = games.get(code); r.requireModerator(tok); return r; };
 
   server.registerTool("create_game", {
-    description: "Create a new game room seeded with the example board. Returns the join code and the moderator token (keep it; it is required for select/resolve/score/advance). The caller becomes the moderator.",
-    inputSchema: {},
-  }, wrap(() => {
-    const g = games.create();
+    description: "Create a new game room seeded with the example board. Returns the join code (and a moderator_token, kept only for compatibility: friendly-game mode needs no token).",
+    inputSchema: { board: z.record(z.any()).optional().describe("Optional custom board, same JSON shape as SEED: {jeopardy:[{name, clues:[[value, clue, response] x5]}] x6, double:[...6], final:[{name, clues:[[value, clue, response]]}]}. Omit for the example board.") },
+  }, wrap(({ board } = {}) => {
+    let seed;
+    if (board !== undefined) { const v = validateBoard(board); if (!v.ok) throw new Error("invalid board: " + v.errors.join("; ")); seed = v.board; }
+    const g = games.create(seed ? { seed } : {});
     const base = publicUrl || "";
-    return { ...g, urls: { join: base + "/join/" + g.code, tv: base + "/tv/" + g.code, moderator: base + "/mod/" + g.code + "#" + g.moderator_token } };
+    return { ...g, urls: { join: base + "/join/" + g.code, tv: base + "/tv/" + g.code, moderator: base + "/mod/" + g.code } };
   }));
 
   server.registerTool("get_board", {
     description: "A game's board for the current (or given) round: categories, values, used flags. With a valid moderator_token it also includes clue text and correct responses.",
     inputSchema: { game_code, moderator_token: moderator_token.optional(), round: z.enum(["jeopardy", "double", "final"]).optional() },
-  }, wrap(({ game_code, moderator_token, round }) => { const r = games.get(game_code); return r.board({ round, answers: r.isModerator(moderator_token) }); }));
+  }, wrap(({ game_code, moderator_token, round }) => { const r = games.get(game_code); return r.board({ round, answers: true }); }));
 
   server.registerTool("select_clue", {
     description: "Moderator: open a clue for buzzing. category = name (case-insensitive, partial ok), id, or 0-based column; value = dollar value (omit both in Final Jeopardy). Returns the clue and its correct response.",
-    inputSchema: { game_code, moderator_token, category: z.union([z.string(), z.number()]).optional(), value: z.number().int().optional() },
+    inputSchema: { game_code, moderator_token: moderator_token.optional(), category: z.union([z.string(), z.number()]).optional(), value: z.number().int().optional() },
   }, wrap(({ game_code, moderator_token, category, value }) => { const r = mod(game_code, moderator_token); r.selectClue({ category, value }); return r.currentClue({ answers: true }); }));
 
   server.registerTool("buzz", {
@@ -49,23 +52,23 @@ export function buildMcpServer(games, { publicUrl } = {}) {
 
   server.registerTool("resolve_clue", {
     description: "Moderator: judge the active answer. correct = award value and close the clue; incorrect = deduct value and auto-promote the next team in the buzz queue; skip = close with no score change. Optional amount overrides value (wagers); optional team targets a specific team (Final Jeopardy).",
-    inputSchema: { game_code, moderator_token, result: z.enum(["correct", "incorrect", "skip"]), amount: z.number().int().optional(), team: team.optional() },
+    inputSchema: { game_code, moderator_token: moderator_token.optional(), result: z.enum(["correct", "incorrect", "skip"]), amount: z.number().int().optional(), team: team.optional() },
   }, wrap(({ game_code, moderator_token, ...a }) => mod(game_code, moderator_token).resolveClue(a)));
 
   server.registerTool("score", {
     description: "Moderator: adjust a team's score by delta (positive or negative).",
-    inputSchema: { game_code, moderator_token, team, delta: z.number().int() },
+    inputSchema: { game_code, moderator_token: moderator_token.optional(), team, delta: z.number().int() },
   }, wrap(({ game_code, moderator_token, team, delta }) => mod(game_code, moderator_token).score({ team, delta })));
 
   server.registerTool("advance_round", {
     description: "Moderator: advance Jeopardy -> Double Jeopardy -> Final Jeopardy (closes any clue in play).",
-    inputSchema: { game_code, moderator_token },
+    inputSchema: { game_code, moderator_token: moderator_token.optional() },
   }, wrap(({ game_code, moderator_token }) => mod(game_code, moderator_token).advanceRound()));
 
   server.registerTool("get_state", {
-    description: "Full snapshot of a game: round, board, current clue, buzzer/lockout, buzz queue, active team, scores, and fj (Final Jeopardy phase fj_category/fj_clue/fj_reveal/fj_done, timer, per-team wagered/answered flags). With moderator_token, includes clue text, correct responses, and hidden FJ wagers/answers.",
+    description: "Full snapshot of a game: round, board, current clue, buzzer/lockout, buzz queue, active team, scores, and fj (Final Jeopardy phase fj_category/fj_clue/fj_reveal/fj_done, timer, per-team wagered/answered flags). With moderator_token: moderator_token.optional(), includes clue text, correct responses, and hidden FJ wagers/answers.",
     inputSchema: { game_code, moderator_token: moderator_token.optional() },
-  }, wrap(({ game_code, moderator_token }) => { const r = games.get(game_code); return r.state({ answers: r.isModerator(moderator_token) }); }));
+  }, wrap(({ game_code, moderator_token }) => { const r = games.get(game_code); return r.state({ answers: true }); }));
 
   server.registerTool("register_team", {
     description: "Join a game as a team. Returns team_id and the team's session token.",
@@ -84,24 +87,29 @@ export function buildMcpServer(games, { publicUrl } = {}) {
   }, wrap(({ game_code, token, answer }) => games.get(game_code).submitAnswer({ token, answer })));
   server.registerTool("fj_show_clue", {
     description: "Moderator, Final Jeopardy: lock wagers and show the clue (fj_clue). Starts a countdown (default 30 s; seconds: 0 = no timer).",
-    inputSchema: { game_code, moderator_token, seconds: z.number().int().min(0).optional() },
+    inputSchema: { game_code, moderator_token: moderator_token.optional(), seconds: z.number().int().min(0).optional() },
   }, wrap(({ game_code, moderator_token, seconds }) => mod(game_code, moderator_token).fjShowClue({ seconds })));
   server.registerTool("fj_timer", {
     description: "Moderator, Final Jeopardy: (re)start the answer countdown (default 30 s) or, with extend=true, add seconds (default 10) and reopen answers.",
-    inputSchema: { game_code, moderator_token, seconds: z.number().int().min(1).optional(), extend: z.boolean().optional() },
+    inputSchema: { game_code, moderator_token: moderator_token.optional(), seconds: z.number().int().min(1).optional(), extend: z.boolean().optional() },
   }, wrap(({ game_code, moderator_token, seconds, extend }) => mod(game_code, moderator_token).fjTimer({ seconds, extend })));
   server.registerTool("fj_close", {
     description: "Moderator, Final Jeopardy: close answers and begin the reveal (fj_reveal), lowest score first.",
-    inputSchema: { game_code, moderator_token },
+    inputSchema: { game_code, moderator_token: moderator_token.optional() },
   }, wrap(({ game_code, moderator_token }) => mod(game_code, moderator_token).fjClose()));
   server.registerTool("fj_reveal_next", {
     description: "Moderator, Final Jeopardy reveal: next step for the current team (answer -> wager -> [judge] -> new score), then the next team; after the last team shows final standings.",
-    inputSchema: { game_code, moderator_token },
+    inputSchema: { game_code, moderator_token: moderator_token.optional() },
   }, wrap(({ game_code, moderator_token }) => mod(game_code, moderator_token).fjRevealNext()));
   server.registerTool("fj_judge", {
     description: "Moderator, Final Jeopardy: mark a team correct/incorrect; applies +/- that team's wager. team defaults to the team currently being revealed.",
-    inputSchema: { game_code, moderator_token, result: z.enum(["correct", "incorrect"]), team: team.optional() },
+    inputSchema: { game_code, moderator_token: moderator_token.optional(), result: z.enum(["correct", "incorrect"]), team: team.optional() },
   }, wrap(({ game_code, moderator_token, result, team }) => mod(game_code, moderator_token).fjJudge({ team, result })));
+
+  server.registerTool("set_buzzer", {
+    description: "Moderator: open or close the buzzer for the clue in play without resolving it.",
+    inputSchema: { game_code, open: z.boolean() },
+  }, wrap(({ game_code, open }) => mod(game_code).setBuzzer({ open })));
 
   return server;
 }

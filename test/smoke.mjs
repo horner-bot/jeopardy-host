@@ -24,7 +24,7 @@ try {
 
   const b = (await j("GET", C + "/board")).body;
   assert.equal(b.categories.length, 6); assert.deepEqual(b.categories[0].clues.map(c => c.value), [200,400,600,800,1000]);
-  assert.equal(b.categories[0].clues[0].clue, undefined, "clue text hidden without moderator token");
+  assert.ok(b.categories[0].clues[0].clue, "friendly-game mode: clue text visible without token");
   assert.ok((await j("GET", C + "/board", null, M)).body.categories[0].clues[0].answer, "moderator sees answers");
 
   const t1 = (await j("POST", C + "/register", { name: "Team One" })).body;
@@ -37,8 +37,8 @@ try {
   assert.equal((await j("POST", "/games/ZZZZZ/register", { name: "x" })).status, 404);
 
   assert.equal((await j("POST", C + "/buzz", { token: t1.token })).status, 409, "no buzz without open clue");
-  assert.equal((await j("POST", C + "/clue/select", { category: "Things That Are Wet", value: 200 })).status, 401, "moderator token required");
-  assert.equal((await j("POST", C + "/clue/select", { category: "Things That Are Wet", value: 200 }, { "x-moderator-token": g2.moderator_token })).status, 401, "other game's token rejected");
+  assert.equal((await j("POST", C + "/clue/select", { category: "Things That Are Wet", value: 400 })).status, 200, "friendly-game mode: no moderator token needed");
+  assert.equal((await j("POST", C + "/clue/resolve", { result: "skip" })).status, 200, "resolve without token");
   const sel = await j("POST", C + "/clue/select", { category: "Things That Are Wet", value: 200 }, M);
   assert.equal(sel.status, 200); assert.equal(sel.body.clue, "A duck's preferred seating");
 
@@ -73,7 +73,7 @@ try {
   const init = await mcp(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "0" } });
   assert.ok(init.result.serverInfo);
   const names = (await mcp(2, "tools/list", {})).result.tools.map(t => t.name).sort();
-  assert.deepEqual(names, ["advance_round","buzz","create_game","fj_close","fj_judge","fj_reveal_next","fj_show_clue","fj_timer","get_board","get_state","register_team","resolve_clue","score","select_clue","submit_answer","submit_wager"]);
+  assert.deepEqual(names, ["advance_round","buzz","create_game","fj_close","fj_judge","fj_reveal_next","fj_show_clue","fj_timer","get_board","get_state","register_team","resolve_clue","score","select_clue","set_buzzer","submit_answer","submit_wager"]);
   const mg = await tool("create_game", {});
   const mt = await tool("register_team", { game_code: mg.code, name: "Bots" });
   await assert.rejects(tool("select_clue", { game_code: mg.code, moderator_token: "nope", category: "Dad Jokes" }));

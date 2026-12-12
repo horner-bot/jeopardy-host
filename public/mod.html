@@ -10,7 +10,9 @@ a{color:#FFCC00}
 button{font:inherit;border:0;border-radius:8px;padding:10px 14px;font-weight:700;cursor:pointer}
 main{display:grid;grid-template-columns:minmax(0,3fr) minmax(260px,1fr);gap:12px;padding:12px}
 @media(max-width:900px){main{grid-template-columns:1fr}}
-#board{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}
+#board{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+.cat{overflow-wrap:anywhere}
+main>*{min-width:0}
 .cat{background:#060CE9;padding:6px;font-weight:800;font-size:.85rem;text-transform:uppercase;text-align:center;min-height:56px;display:flex;align-items:center;justify-content:center}
 .tile{background:#060CE9;color:#FFCC00;font-weight:900;font-size:1.4rem;padding:14px 0;text-align:center;cursor:pointer;border-radius:4px}
 .tile:hover{outline:3px solid #FFCC00}
@@ -30,7 +32,9 @@ main{display:grid;grid-template-columns:minmax(0,3fr) minmax(260px,1fr);gap:12px
 .team button{padding:4px 8px}
 #qr{background:#fff;padding:8px;border-radius:8px;width:180px;height:180px}
 #err{color:#ff9b9b;min-height:1.2em}
-#nomod{display:none;padding:30px;text-align:center}
+#reveal{display:none;background:#222;color:#FFCC00;border:3px solid #FFCC00;font-size:1.4rem;padding:14px 26px;margin-top:10px}
+#reveal.show{display:inline-block}
+#fjreveal{background:#222;color:#FFCC00;border:2px solid #FFCC00;font-size:1rem;padding:6px 14px}
 #mute{background:#222;color:#fff;font-size:1.2rem;padding:8px 12px}
 #fjm{display:none;background:#11163f;border:2px solid #FFCC00;border-radius:10px;padding:12px;margin-bottom:12px}
 #fjm h2{margin:0 0 6px;color:#FFCC00}
@@ -39,23 +43,80 @@ main{display:grid;grid-template-columns:minmax(0,3fr) minmax(260px,1fr);gap:12px
 #fjm .cur{background:#060CE9}
 #fjm button{padding:6px 10px;font-size:.9rem}
 #fjclockm{font-size:1.6rem;font-weight:900;color:#FFCC00}
+/* view modes: controls | combined | focus */
+#modes{display:inline-flex;border:2px solid #FFCC00;border-radius:8px;overflow:hidden}
+#modes button{background:#222;color:#fff;border-radius:0;font-size:.95rem;padding:8px 10px}
+#modes button.on{background:#FFCC00;color:#000}
+#tvpane{display:none;background:#000;overflow:hidden}
+#tvframe{width:100%;height:100%;border:0;display:block}
+#focusbar{display:none}
+body.combined #tvpane,body.focus #tvpane{display:block}
+body.combined main{grid-template-columns:minmax(0,1.6fr) minmax(340px,1fr)}
+body.combined #tvpane{grid-column:1;grid-row:1;height:calc(100vh - 90px);position:sticky;top:8px;border:2px solid #FFCC00;border-radius:10px}
+body.combined main>section{grid-column:2;grid-row:1}
+body.combined main>aside{grid-column:2;grid-row:2}
+body.combined #board .tile{font-size:1.1rem;padding:9px 0}
+@media(max-width:1000px){
+ body.combined main{grid-template-columns:1fr}
+ body.combined #tvpane{grid-column:1;grid-row:1;height:56vh;position:static}
+ body.combined main>section{grid-column:1;grid-row:2}
+ body.combined main>aside{grid-column:1;grid-row:3}
+}
+/* board-focus: TV fills the screen, compact control bar at the bottom */
+body.focus header{display:none}
+body.focus main{display:block;padding:0}
+body.focus #tvpane{position:fixed;inset:0 0 96px 0;z-index:1}
+body.focus main>aside{display:none}
+body.focus main>section{position:fixed;left:0;right:0;bottom:0;min-height:84px;max-height:40vh;z-index:30;background:#00003af2;border-top:2px solid #FFCC00;display:flex;align-items:center;gap:8px;padding:6px 10px;overflow-x:auto}
+body.focus main>section #board,body.focus main>section #fjm h2,body.focus main>section #fjm table,body.focus main>section #cmeta,body.focus main>section #ctext,body.focus main>section #amt,body.focus main>section #err{display:none!important}
+body.focus main>section #clue{margin:0;padding:6px 10px;display:flex;align-items:center;gap:8px;flex:1;min-width:0;background:#060CE9}
+body.focus main>section #clue .row{margin:0;flex-wrap:wrap}
+body.focus main>section #cans{white-space:normal;font-size:.95rem;overflow-wrap:anywhere;margin:0}
+body.focus #reveal{margin:0;font-size:1rem;padding:8px 12px;white-space:nowrap}
+body.focus #fjm{margin:0;padding:6px;display:flex;gap:6px;align-items:center}
+body.focus #fjm .row{margin:0;flex-wrap:nowrap}
+body.focus #focusbar{display:flex;position:fixed;top:8px;right:8px;z-index:40;gap:6px;align-items:center;background:#000a;border-radius:10px;padding:4px}
+body.focus #drawer{display:none;position:fixed;right:0;top:0;bottom:84px;width:min(380px,92vw);z-index:35;background:#0a0a2af5;border-left:2px solid #FFCC00;overflow:auto;padding:10px}
+body.focus.drawer-open #drawer{display:block}
+@media(max-width:700px){
+ #modes button,#modes2 button{font-size:.72rem;padding:6px 5px}
+ #modes2{flex-wrap:nowrap;white-space:nowrap}
+ #modes2 button{white-space:nowrap}
+ body.combined #tvpane{height:46vh}
+ body.focus #focusbar{left:4px;right:4px;top:4px;justify-content:flex-end;flex-wrap:nowrap}
+ body.focus #focusbar button{font-size:.8rem;padding:7px 8px}
+ body.focus #tvpane{inset:96px 0 128px 0}
+ body.focus #focusbar{flex-wrap:wrap}
+ body.focus #drawer{top:96px}
+ body.focus main>section{padding:4px;min-height:0;max-height:128px;overflow:auto}
+ body.focus main>section #clue{flex-direction:column;align-items:stretch;gap:4px;padding:4px 6px}
+ body.focus main>section #clue .row{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+ body.focus main>section #clue .row button{font-size:.8rem;padding:9px 2px}
+ body.focus #reveal{display:none!important}
+ body.focus main>section #cans{white-space:normal;font-size:.85rem;margin:0}
+ body.focus #drawer{top:52px;bottom:128px;width:min(340px,88vw)}
+}
 </style></head><body>
 <header>
   <div><span>GAME CODE</span> <span class="code" id="code"></span></div>
   <div id="round" style="font-weight:900;color:#FFCC00;font-size:1.3rem"></div>
+  <div id="gtitle" style="display:none;font-weight:800;font-size:1.2rem;overflow-wrap:anywhere"></div>
   <div class="row" style="margin:0">
     <a id="tvlink" target="_blank"><button class="gold">Open TV display ↗</button></a>
     <button id="advance" class="skip">Next round ▶</button>
     <button id="mute" aria-label="mute sounds">🔔</button>
+    <span id="modes" role="group" aria-label="view mode"><button data-mode="controls">Controls</button><button data-mode="combined">Combined</button><button data-mode="focus">Board focus</button></span>
   </div>
 </header>
-<div id="nomod"><h2>Moderator access needed</h2><p>This browser has no moderator token for this game. Open the moderator link from the browser that created the game, or paste the token:</p><input id="tok" style="font-size:1.2rem;padding:8px;width:340px"> <button class="gold" id="savetok">Use token</button></div>
+<div id="focusbar"><span id="modes2"></span><button id="drawerbtn" class="skip">☰ Panels</button><button id="fb-reveal" class="skip">Tap to reveal answer</button><button id="fb-mute" class="skip">🔔</button></div>
+<div id="drawer"></div>
 <main id="main">
+  <div id="tvpane"><iframe id="tvframe" title="TV board" src="about:blank"></iframe></div>
   <section>
     <div id="fjm"></div>
     <div id="board"></div>
-    <div id="clue"><div class="m" id="cmeta">No clue in play. Click a value to open it.</div><div class="t" id="ctext"></div><div class="a" id="cans"></div>
-      <div class="row"><button class="ok" id="right">✔ Correct</button><button class="bad" id="wrong">✘ Incorrect</button><button class="skip" id="skip">Skip / close</button>
+    <div id="clue"><div class="m" id="cmeta">No clue in play. Click a value to open it.</div><div class="t" id="ctext"></div><div class="a" id="cans"></div><button id="reveal">Tap to reveal answer</button>
+      <div class="row"><button class="ok" id="right">✔ Correct</button><button class="bad" id="wrong">✘ Incorrect</button><button class="skip" id="skip">Skip / close</button><button class="gold" id="buzzer">Close buzzer</button>
       <input id="amt" type="number" placeholder="wager (optional)" style="width:150px;padding:8px;border-radius:8px;border:0"></div>
       <div id="err"></div>
     </div>
@@ -70,8 +131,7 @@ main{display:grid;grid-template-columns:minmax(0,3fr) minmax(260px,1fr);gap:12px
 <script>
 const $=id=>document.getElementById(id);
 const code=(location.pathname.split("/")[2]||"").toUpperCase();
-if(location.hash.length>1){localStorage.setItem("jeopardy_mod_"+code,decodeURIComponent(location.hash.slice(1)));history.replaceState(null,"",location.pathname);}
-let tok=localStorage.getItem("jeopardy_mod_"+code),st=null,sndPrev=null;
+let st=null,sndPrev=null; // friendly-game mode: no moderator token needed
 JSounds.muteButton($("mute"));
 const MOD_SOUND={first_buzz:"mod_first",later_buzz:"mod_later",correct:"mod_correct",wrong:"mod_wrong",fj_time_up:"fj_timesup"};
 function modSounds(next){ for(const ev of JSounds.detect(sndPrev,next)) if(MOD_SOUND[ev]) JSounds.play(MOD_SOUND[ev]); sndPrev=next; }
@@ -79,9 +139,8 @@ const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&g
 const money=v=>(v<0?"-$":"$")+Math.abs(v).toLocaleString();
 $("code").textContent=code;$("tvlink").href="/tv/"+code;$("qr").src="/games/"+code+"/qr.svg";
 $("joinurl").innerHTML='<a href="/join/'+code+'" target="_blank">'+location.origin+'/join/'+code+'</a>';
-$("savetok").onclick=()=>{localStorage.setItem("jeopardy_mod_"+code,$("tok").value.trim());location.reload();};
-async function call(p,b){$("err").textContent="";const r=await fetch("/games/"+code+p,{method:"POST",headers:{"content-type":"application/json","x-moderator-token":tok||""},body:JSON.stringify(b||{})});const j=await r.json();if(!r.ok){$("err").textContent=j.error;throw new Error(j.error);}return j;}
-let refreshing=false,refreshAgain=false;async function refresh(){if(refreshing){refreshAgain=true;return;}refreshing=true;try{const r=await fetch("/games/"+code+"/state",{headers:{"x-moderator-token":tok||""}});if(r.ok){st=await r.json();modSounds(st);render();}}finally{refreshing=false;if(refreshAgain){refreshAgain=false;refresh();}}}
+async function call(p,b){$("err").textContent="";const r=await fetch("/games/"+code+p,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b||{})});const j=await r.json();if(!r.ok){$("err").textContent=j.error;throw new Error(j.error);}return j;}
+let refreshing=false,refreshAgain=false;async function refresh(){if(refreshing){refreshAgain=true;return;}refreshing=true;try{const r=await fetch("/games/"+code+"/state");if(r.ok){st=await r.json();modSounds(st);render();}}finally{refreshing=false;if(refreshAgain){refreshAgain=false;refresh();}}}
 function connect(){const ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws?game="+code);
   ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==="state")refresh();};ws.onclose=ev=>{if(ev.code!==4404)setTimeout(connect,1000);};}
 // ---- Final Jeopardy (moderator) ----
@@ -101,7 +160,7 @@ function renderFJM(){
   const label={fj_category:"Category shown · wagers open",fj_clue:"Clue shown · answers",fj_reveal:"Reveal",fj_done:"Final standings"}[fj.phase]||fj.phase;
   const rv=fj.reveal||{};
   let h='<h2>FINAL JEOPARDY! — '+esc(label)+' <span id="fjclockm"></span></h2>';
-  h+='<div><b>Category:</b> '+esc(fj.category)+(fj.clue?' · <b>Clue:</b> '+esc(fj.clue):"")+(fj.answer?' · <b>Answer:</b> <span style="color:#9f9">'+esc(fj.answer)+'</span>':"")+'</div>';
+  h+='<div><b>Category:</b> '+esc(fj.category)+(fj.clue?' · <b>Clue:</b> '+esc(fj.clue):"")+(fj.answer?(ansShown?' · <b>Answer:</b> <span style="color:#9f9">'+esc(fj.answer)+'</span>':' · <button id="fjreveal">Tap to reveal answer</button>'):(fj.answer&&ansShown?'':''))+'</div>';
   h+='<div class="row">';
   if(fj.phase==="fj_category") h+='<button class="gold" data-fj="show">Show clue + start 30s</button><button class="skip" data-fj="shownotimer">Show clue (no timer)</button>';
   if(fj.phase==="fj_clue") h+='<button class="gold" data-fj="timer">Start / restart 30s</button><button class="skip" data-fj="extend">+10s</button><button class="bad" data-fj="close">Close answers → reveal</button>';
@@ -121,6 +180,7 @@ function renderFJM(){
     return '<tr class="'+(isCur?"cur":"")+'"><td>'+esc(t.name)+'</td><td>'+money(t.score)+'</td><td>'+w+'</td><td>'+a+'</td><td>'+(t.result?t.result+" ("+(t.delta>0?"+":"")+(t.delta||0)+")":"")+'</td></tr>';}).join("")+'</table>';
   if(fj.phase==="fj_done") h+='<div style="margin-top:8px;font-size:1.3rem;color:#FFCC00">🏆 Winner: '+esc((fj.winners||[]).join(" & "))+'</div>';
   box.innerHTML=h;
+  const fr=$("fjreveal"); if(fr) fr.onclick=()=>{ansShown=true;render();};
   box.querySelectorAll("button[data-fj]").forEach(b=>b.onclick=()=>{
     const k=b.dataset.fj;
     if(k==="peek"){fjPeek=!fjPeek;renderFJM();return;}
@@ -131,9 +191,43 @@ function renderFJM(){
   fjModClock();
 }
 
+// correct answer hidden by default; re-hidden whenever a new clue (or FJ phase) starts
+let ansShown=false, ansKey=null;
+$("reveal").onclick=()=>{ansShown=!ansShown;render();};
+function answerKey(){
+  const fj=st&&st.fj;
+  if(fj) return "fj:"+fj.phase;
+  const c=st&&st.current_clue;
+  return c?"clue:"+c.id:"last:"+(st&&st.last_clue?st.last_clue.clue:"none");
+}
+function syncAnswerKey(){ const k=answerKey(); if(k!==ansKey){ ansKey=k; ansShown=false; } }
+
+// ---- view modes (persisted): controls | combined | focus ----
+let viewMode = localStorage.getItem("jeopardy_view") || "combined"; // default: combined
+if(!["controls","combined","focus"].includes(viewMode)) viewMode="combined";
+function applyMode(){
+  document.body.classList.toggle("combined", viewMode==="combined");
+  document.body.classList.toggle("focus", viewMode==="focus");
+  document.querySelectorAll("#modes button, #modes2 button").forEach(b=>b.classList.toggle("on", b.dataset.mode===viewMode));
+  const f=$("tvframe"), want="/tv/"+code+"?embed=1";
+  if(viewMode!=="controls" && !f.getAttribute("src").endsWith(want)) f.setAttribute("src", want);
+  const aside=document.querySelector("aside");
+  if(viewMode==="focus") $("drawer").appendChild(aside); else $("main").appendChild(aside);
+  if(viewMode!=="focus") document.body.classList.remove("drawer-open");
+}
+function setMode(m){ viewMode=m; localStorage.setItem("jeopardy_view", m); applyMode(); }
+$("modes2").innerHTML=$("modes").innerHTML;
+document.querySelectorAll("#modes button, #modes2 button").forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
+$("drawerbtn").onclick=()=>document.body.classList.toggle("drawer-open");
+$("fb-reveal").onclick=()=>{ if(st&&st.fj){ansShown=!ansShown;render();} else $("reveal").click(); };
+$("fb-mute").onclick=()=>$("mute").click();
+applyMode();
+
 function render(){
+  syncAnswerKey();
   renderFJM();
   $("round").textContent=st.round_label;
+  $("gtitle").textContent=st.name||""; $("gtitle").style.display=st.name?"":"none"; if(st.name) document.title=st.name+" — Moderator";
   const cats=st.board.categories;
   if(st.round==="final"){const c=cats[0];$("board").innerHTML='<div class="cat" style="grid-column:1/-1;font-size:1.4rem">FINAL: '+esc(c&&c.name)+'</div>'+(c&&!c.clues[0].used&&!c.clues[0].current?'<div class="tile" style="grid-column:1/-1" data-cat="0">Reveal Final Jeopardy clue</div>':'');}
   else{let h=cats.map(c=>'<div class="cat">'+esc(c.name)+'</div>').join("");
@@ -141,8 +235,14 @@ function render(){
     $("board").innerHTML=h;}
   $("board").querySelectorAll(".tile:not(.used):not(.current)").forEach(el=>el.onclick=()=>call("/clue/select",{category:Number(el.dataset.cat),value:el.dataset.val?Number(el.dataset.val):undefined}).catch(()=>{}));
   const c=st.current_clue;
-  $("cmeta").textContent=c?c.category+(c.value?" · $"+c.value:"")+(st.buzzer.locked?" · LOCKOUT":st.buzzer.open?" · buzzers open":""):(st.last_clue?"Last: "+st.last_clue.category+" $"+st.last_clue.value+" → "+st.last_clue.answer:"No clue in play. Click a value to open it.");
-  $("ctext").textContent=c?c.clue:"";$("cans").textContent=c&&c.answer?"Answer: "+c.answer:"";
+  $("cmeta").textContent=c?c.category+(c.value?" · $"+c.value:"")+(st.buzzer.locked?" · LOCKOUT":st.buzzer.open?" · buzzers open":""):(st.last_clue?"Last: "+st.last_clue.category+" $"+st.last_clue.value+" closed":"No clue in play. Click a value to open it.");
+  $("ctext").textContent=c?c.clue:"";const ansText=c?c.answer:(st.last_clue&&!c?st.last_clue.answer:null);
+  $("cans").textContent=ansText&&ansShown?"Answer: "+ansText:"";
+  $("reveal").className=ansText?"show":"";
+  $("reveal").textContent=ansShown?"Hide answer":"Tap to reveal answer";
+  $("fb-reveal").style.display=(ansText||(st.fj&&st.fj.answer))?"":"none";
+  $("fb-reveal").textContent=ansShown?"Hide answer":"Tap to reveal answer";
+  const bOpen=!!(c&&st.buzzer.open); $("buzzer").textContent=bOpen?"Close buzzer":"Open buzzer"; $("buzzer").disabled=!c;
   const q=st.buzz_queue||[];
   $("queue").innerHTML=q.length?q.map(x=>'<div class="q '+x.status+'">'+x.position+'. '+esc(x.team)+' <small>'+x.status+(x.in_lockout?" · lockout":"")+'</small></div>').join(""):"—";
   $("teams").innerHTML=st.teams.length?st.teams.map(t=>'<div class="team"><span class="n">'+esc(t.name)+'</span><span class="s">'+money(t.score)+'</span>'+
@@ -155,9 +255,11 @@ const amt=()=>{const v=$("amt").value;$("amt").value="";return v===""?undefined:
 $("right").onclick=()=>call("/clue/resolve",{result:"correct",amount:amt()}).catch(()=>{});
 $("wrong").onclick=()=>call("/clue/resolve",{result:"incorrect",amount:amt()}).catch(()=>{});
 $("skip").onclick=()=>call("/clue/resolve",{result:"skip"}).catch(()=>{});
+window.addEventListener("message",e=>{ if(e.origin!==location.origin||!e.data||e.data.type!=="mod-select") return;
+  call("/clue/select",{category:e.data.category,value:e.data.value}).then(()=>refresh()).catch(()=>{}); });
+$("buzzer").onclick=()=>call("/buzzer",{open:!(st&&st.current_clue&&st.buzzer.open)}).then(()=>refresh()).catch(()=>{});
 $("advance").onclick=()=>{if(confirm("Advance to the next round?"))call("/round/advance").catch(()=>{});};
 (async()=>{
-  if(!tok||!(await fetch("/games/"+code+"/board",{headers:{"x-moderator-token":tok}}).then(r=>r.json())).categories?.[0]?.clues?.[0]?.answer){$("nomod").style.display="block";$("main").style.display="none";}
   refresh();connect();
 })();
 </script></body></html>

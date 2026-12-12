@@ -40,9 +40,11 @@ input{font-size:1.6rem;padding:16px;border-radius:12px;border:0;width:100%}
 #fj .note{text-align:center;font-size:1.15rem;min-height:1.4em}
 #fj .ok{color:#9f9}
 #fjbar{display:flex;justify-content:space-between;font-weight:700;background:#000a;padding:10px 14px;margin:-16px -16px 0}
+.gtitle{font-size:1.3rem;font-weight:800;color:#FFCC00;text-align:center;padding:6px 10px;overflow-wrap:anywhere}
 </style></head><body>
 <div id="home" class="screen">
   <h1>JEOPARDY!</h1>
+  <div id="gtitle" class="gtitle" style="display:none"></div>
   <input id="code" placeholder="GAME CODE" maxlength="8" autocomplete="off" autocapitalize="characters">
   <input id="name" placeholder="Team name" maxlength="40" autocomplete="off">
   <button id="join" class="big">JOIN GAME</button>
@@ -70,7 +72,8 @@ input{font-size:1.6rem;padding:16px;border-radius:12px;border:0;width:100%}
   <div class="note" id="fjnote"></div>
 </div>
 <div id="buzzwrap">
-  <div id="bar"><span id="tname"></span><span id="tcode"></span><span id="tscore">$0</span><button id="mute" aria-label="mute sounds">🔔</button></div>
+  <div id="gtitle2" class="gtitle" style="display:none"></div>
+<div id="bar"><span id="tname"></span><span id="tcode"></span><span id="tscore">$0</span><button id="mute" aria-label="mute sounds">🔔</button></div>
   <button id="buzz" class="locked">WAIT</button>
   <div id="msg">Waiting for a clue…</div>
   <button id="leave">leave this game</button>
@@ -92,7 +95,7 @@ $("join").onclick=async()=>{
 };
 $("name").onkeydown=e=>{if(e.key==="Enter")$("join").click()};
 $("start").onclick=async()=>{
-  try{const g=await api("/game/create");localStorage.setItem("jeopardy_mod_"+g.code,g.moderator_token);location.href="/mod/"+g.code;}
+  try{const g=await api("/game/create");location.href="/mod/"+g.code;}
   catch(e){$("err").textContent=e.message;}
 };
 $("leave").onclick=()=>{if(confirm("Leave this game on this phone?")){localStorage.removeItem(key(code));location.href="/";}};
@@ -220,7 +223,11 @@ $("fjanswersub").onclick=async()=>{
   catch(e){$("fjnote").textContent=e.message;}
 };
 
+function showTitle(n){ for(const id of ["gtitle","gtitle2"]){const el=$(id); if(!el) continue; el.textContent=n||""; el.style.display=n?"":"none";} if(n) document.title=n+" — Jeopardy!"; }
+const preCode=(location.pathname.split("/")[2]||"").toUpperCase();
+if(preCode) fetch("/games/"+preCode+"/state").then(r=>r.ok?r.json():null).then(s=>s&&showTitle(s.name)).catch(()=>{});
 function render(){
+  showTitle(st.name);
   if(st.fj){
     $("home").style.display="none"; $("buzzwrap").style.display="none"; $("fj").style.display="flex";
     renderFJ(); return;

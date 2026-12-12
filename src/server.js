@@ -1,6 +1,7 @@
 import express from "express";
 import http from "node:http";
 import path from "node:path";
+import { validateBoard } from "./board-validate.js";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import QRCode from "qrcode";
@@ -19,7 +20,7 @@ const games = new Games(db);
 
 const app = express();
 app.set("trust proxy", true);
-app.use(express.json({ limit: "100kb" }));
+app.use(express.json({ limit: "1mb" }));
 
 const baseUrl = (req) => PUBLIC_URL || (req.protocol + "://" + req.get("host"));
 const bearer = (req) => (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
@@ -41,16 +42,24 @@ const create = h((req) => {
 });
 app.post("/game/create", create);
 app.post("/games", create);
-app.get("/games/:code", h((req) => { const r = room(req); return { game_code: r.code, round: r.round, teams: r.teams().length }; }));
+// Create a game from a custom board (same JSON shape as SEED in src/seed-data.js).
+app.post("/api/games", h((req, res) => {
+  const v = validateBoard(req.body);
+  if (!v.ok) { res.status(400); return { error: "invalid board", errors: v.errors }; }
+  const g = games.create({ seed: v.board }); const b = baseUrl(req);
+  res.status(201);
+  return { ...g, urls: { join: b + "/join/" + g.code, tv: b + "/tv/" + g.code, moderator: b + "/mod/" + g.code, mcp: b + "/mcp" } };
+}));
+app.get("/games/:code", h((req) => { const r = room(req); return { game_code: r.code, name: r.meta("title"), round: r.round, teams: r.teams().length }; }));
 
 // ---- team / public ----
 app.post("/games/:code/register", h((req) => room(req).registerTeam(req.body?.name ?? req.body?.team)));
 app.post("/games/:code/join", h((req) => room(req).registerTeam(req.body?.name ?? req.body?.team)));
-app.get("/games/:code/board", h((req) => { const r = room(req); return r.board({ round: req.query.round || undefined, answers: r.isModerator(modToken(req)) }); }));
+app.get("/games/:code/board", h((req) => { const r = room(req); return r.board({ round: req.query.round || undefined, answers: true }); }));
 app.post("/games/:code/buzz", h((req) => room(req).buzz({ token: req.body?.token || bearer(req) })));
 app.get("/games/:code/buzz/queue", h((req) => { const r = room(req); return { game_code: r.code, clue_id: r.currentClueId, queue: r.buzzQueue() }; }));
 app.get("/games/:code/state", h((req) => {
-  const r = room(req); const st = r.state({ answers: r.isModerator(modToken(req)) });
+  const r = room(req); const st = r.state({ answers: true }); // friendly-game mode: host view for everyone
   const tok = req.query.token; const t = tok ? r.teamByToken(tok) : null;
   if (t && st.fj && !r.isModerator(modToken(req))) st.fj = r.fjPublic(false, t.id);
   return st;
@@ -64,7 +73,7 @@ app.get("/games/:code/qr.svg", async (req, res) => {
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
-// ---- moderator (requires the game's moderator token: Authorization: Bearer <token>, x-moderator-token, or body.moderator_token) ----
+// ---- moderator (friendly-game mode: no token required; a moderator token is accepted but ignored) ----
 app.post("/games/:code/score", h((req) => modRoom(req).score({ team: req.body?.team ?? req.body?.team_id, delta: req.body?.delta })));
 app.post("/games/:code/clue/select", h((req) => { const r = modRoom(req); r.selectClue({ category: req.body?.category, value: req.body?.value }); return r.currentClue({ answers: true }); }));
 app.post("/games/:code/clue/resolve", h((req) => {
@@ -89,9 +98,21 @@ app.post("/games/:code/fj/close", h((req) => modRoom(req).fjClose()));
 app.post("/games/:code/fj/reveal_next", h((req) => modRoom(req).fjRevealNext()));
 app.post("/games/:code/fj/judge", h((req) => { const b = req.body || {}; const result = b.result ?? (b.correct === true ? "correct" : b.correct === false ? "incorrect" : undefined); return modRoom(req).fjJudge({ team: b.team ?? b.team_id, result }); }));
 
-app.post("/games/:code/reseed", h((req) => modRoom(req).reseed({ wipeTeams: !!req.body?.wipe_teams })));
+app.post("/games/:code/buzzer", h((req) => modRoom(req).setBuzzer({ open: req.body?.open !== false && req.body?.open !== "false" })));
+app.post("/games/:code/reseed", h((req, res) => {
+  const body = req.body || {};
+  const hasBoard = body && typeof body === "object" && Object.keys(body).some((k) => ["jeopardy", "double", "final", "board"].includes(k));
+  let seed;
+  if (hasBoard) { const v = validateBoard(body); if (!v.ok) { res.status(400); return { error: "invalid board", errors: v.errors }; } seed = v.board; }
+  const r = modRoom(req).reseed({ wipeTeams: !!body.wipe_teams, seed });
+  return { ...r, board: seed ? "custom" : "example" };
+}));
 
 // ---- MCP (Streamable HTTP, stateless) ----
+app.use((err, req, res, next) => {
+  if (err && (err.type === "entity.parse.failed" || err.type === "entity.too.large")) return res.status(err.type === "entity.too.large" ? 413 : 400).json({ error: err.type === "entity.too.large" ? "body too large (limit 1mb)" : "invalid JSON body" });
+  next(err);
+});
 const mcpAuth = (req, res, next) => (!HOST_TOKEN || bearer(req) === HOST_TOKEN) ? next() : res.status(401).json({ jsonrpc: "2.0", error: { code: -32001, message: "Unauthorized" }, id: null });
 app.post("/mcp", mcpAuth, (req, res) => mcpHandler(games, { publicUrl: baseUrl(req) })(req, res));
 app.all("/mcp", (req, res) => res.status(405).set("Allow", "POST").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed (stateless server: POST only)" }, id: null }));
