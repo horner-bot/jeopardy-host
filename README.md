@@ -53,7 +53,7 @@ Rules (anything else is a `400` listing every problem):
 - `jeopardy` and `double` have exactly 6 categories, each with exactly 5 clues.
 - `final` has exactly 1 category with exactly 1 clue.
 - Each clue is `[value, clue, response]`: `value` is a number, and `clue` and `response` are non-empty strings. Category names are non-empty strings.
-- An optional top-level `"name"` (string, up to 120 characters) sets the game title, e.g. `"Ashley's Birthday Roast"`. It is stored with the game, returned as `name` by `GET /games/:code/state`, and shown in the TV header, the moderator header and on the phone join page. It is stripped before the rounds are seeded.
+- An optional top-level `"name"` (string, up to 120 characters) sets the game title, e.g. `"Example Trivia Night"`. It is stored with the game, returned as `name` by `GET /games/:code/state`, and shown in the TV header, the moderator header and on the phone join page. It is stripped before the rounds are seeded.
 - Other unknown top-level keys are rejected. A wrapper `{"board": {…}}` is also accepted.
 - Request bodies may be up to 1 MB.
 

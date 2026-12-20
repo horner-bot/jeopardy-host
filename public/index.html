@@ -13,6 +13,25 @@ input{font-size:1.6rem;padding:16px;border-radius:12px;border:0;width:100%}
 .alt{background:transparent;border:3px solid #FFCC00;color:#FFCC00;font-size:1.2rem;padding:14px}
 .or{text-align:center;opacity:.7}
 #home.past{justify-content:flex-start;overflow:auto}
+#uploadPanel{display:flex;flex-direction:column;gap:10px;text-align:left}
+#uploadPanel .alt{font-size:1.1rem;padding:12px;text-align:center}
+#uploadPanel h2{margin:4px 0 0;color:#FFCC00;font-size:1.15rem}
+#uploadPanel .uphelp{font-size:.95rem;line-height:1.45}
+#uploadPanel .uphelp ul{margin:4px 0 4px 18px;padding:0}
+#uploadPanel .uphelp li{margin:3px 0}
+#uploadPanel code{background:#0006;border-radius:4px;padding:1px 4px;font-size:.9em;overflow-wrap:anywhere}
+#upCurl{margin:0;background:#0008;border:1px solid #ffffff33;border-radius:8px;padding:10px;font-size:.82rem;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
+#upCurlRow{display:flex;justify-content:flex-end}
+#upCopy{font-size:.9rem!important;padding:6px 12px!important}
+#uploadPanel label.uplbl{font-size:.95rem;font-weight:700}
+#upFile{font-size:1rem;padding:10px;background:#fff;color:#000}
+#upJson{width:100%;min-height:140px;font-size:.9rem;font-family:ui-monospace,Menlo,Consolas,monospace;padding:10px;border-radius:10px;border:0;resize:vertical}
+#upLoad{font-size:1.3rem;padding:16px}
+#upMsg{white-space:pre-line;text-align:left;overflow-wrap:anywhere}
+#upMsg.ok{color:#9f9}
+#uploadPanel.busy #upLoad{opacity:.5;pointer-events:none}
+.ghlink{display:block;text-align:center;color:#fff;opacity:.85;font-size:.95rem;padding:6px;text-decoration:underline}
+.ghlink:hover{opacity:1}
 #pastPanel{display:flex;flex-direction:column;gap:10px}
 .pastrow{display:flex;gap:8px}.pastrow input{flex:1;min-width:0;font-size:1.2rem;padding:12px}.pastrow button{flex:none;padding:10px 16px}
 #pastPanel .alt{font-size:1.1rem;padding:12px}
@@ -71,6 +90,33 @@ document.addEventListener("load",function(e){var i=e.target;if(i&&i.tagName==="I
     <div id="pastMsg" class="err" aria-live="polite"></div>
     <div class="pastnote">Real clues, real Daily Doubles. Opens the moderator screen for a new room.</div>
   </div>
+  <button id="uploadToggle" class="alt" aria-expanded="false" aria-controls="uploadPanel">📤 Upload your own game</button>
+  <div id="uploadPanel" style="display:none">
+    <h2>How it works</h2>
+    <div class="uphelp">
+      A game board is one JSON file. Get the sample below, edit the categories, clues and answers, then upload the file or paste the JSON here. A new room is created right away and opens on the moderator screen. No redeploy needed.
+      <ul>
+        <li><code>name</code> (optional): the game title, up to 120 characters.</li>
+        <li><code>jeopardy</code>: exactly 6 categories, each with <code>name</code> and 5 <code>clues</code> (normally $200 to $1000).</li>
+        <li><code>double</code>: exactly 6 categories with 5 clues each (normally $400 to $2000).</li>
+        <li><code>final</code>: exactly 1 category with 1 clue.</li>
+        <li>Each clue is <code>[value, clue, response]</code>, or <code>[value, clue, response, image]</code>, or an object <code>{"value": …, "clue": …, "response": …, "image": …, "daily_double": true}</code> to pin a Daily Double.</li>
+        <li><code>image</code> is optional: an <code>https://</code> URL or a <code>data:image/…</code> URL up to about 2 MB.</li>
+        <li>The whole board can be up to 6 MB. If something is wrong, the list of problems shows below.</li>
+      </ul>
+      Prefer the command line? Send the file with curl:
+    </div>
+    <pre id="upCurl"></pre>
+    <div id="upCurlRow"><button id="upCopy" class="alt" type="button">Copy curl</button></div>
+    <button id="upSample" class="alt" type="button">⬇ Download sample JSON</button>
+    <label class="uplbl" for="upFile">Choose a .json board file</label>
+    <input id="upFile" type="file" accept=".json,application/json">
+    <label class="uplbl" for="upJson">Or paste board JSON</label>
+    <textarea id="upJson" placeholder='{"name": "Example Trivia Night", "jeopardy": […], "double": […], "final": […]}' spellcheck="false"></textarea>
+    <button id="upLoad" class="big">Load custom game</button>
+    <div id="upMsg" class="err" role="status" aria-live="polite"></div>
+  </div>
+  <a id="ghLink" class="ghlink" href="https://github.com/horner-bot/jeopardy-host" target="_blank" rel="noopener noreferrer">Source &amp; docs on GitHub</a>
 </div>
 <div id="removed" class="screen" style="display:none;text-align:center">
   <h1>JEOPARDY!</h1>
@@ -125,7 +171,6 @@ $("start").onclick=async()=>{
   catch(e){$("err").textContent=e.message;}
 };
 // ---- past game: import a real aired J! Archive game, then open its moderator page ----
-$("pastToggle").onclick=()=>{const p=$("pastPanel"),on=p.style.display==="none";p.style.display=on?"flex":"none";$("home").classList.toggle("past",on);$("pastToggle").setAttribute("aria-expanded",on);if(on)$("pastId").focus();};
 async function pastImport(body,what){
   const p=$("pastPanel"),m=$("pastMsg"); if(p.classList.contains("busy"))return;
   p.classList.add("busy"); m.style.color="#fff"; m.textContent="Fetching "+what+" from J! Archive… (a few seconds)";
@@ -136,6 +181,43 @@ $("pastGo").onclick=()=>{const v=$("pastId").value.trim();if(!v){$("pastMsg").st
 $("pastId").onkeydown=e=>{if(e.key==="Enter")$("pastGo").click()};
 $("pastDateGo").onclick=()=>{const v=$("pastDate").value.trim();if(!v){$("pastMsg").style.color="";$("pastMsg").textContent="Pick an air date first.";return;}pastImport({date:v},"the "+v+" show");};
 $("pastRandom").onclick=()=>pastImport({random:true},"a random game");
+// ---- upload your own game: a board JSON file or pasted JSON -> POST /api/games -> moderator page ----
+function homeScroll(){const any=$("pastPanel").style.display!=="none"||$("uploadPanel").style.display!=="none";$("home").classList.toggle("past",any);}
+$("pastToggle").onclick=()=>{const p=$("pastPanel"),on=p.style.display==="none";p.style.display=on?"flex":"none";homeScroll();$("pastToggle").setAttribute("aria-expanded",on);if(on)$("pastId").focus();};
+$("uploadToggle").onclick=()=>{const p=$("uploadPanel"),on=p.style.display==="none";p.style.display=on?"flex":"none";homeScroll();$("uploadToggle").setAttribute("aria-expanded",on);if(on){const c=$("upCurl");c.textContent="curl -s -X POST "+location.origin+"/api/games \\\n  -H 'content-type: application/json' \\\n  --data @my-board.json";p.scrollIntoView({block:"nearest"});}};
+$("upCopy").onclick=async()=>{const t=$("upCurl").textContent;try{await navigator.clipboard.writeText(t);$("upCopy").textContent="Copied!";}catch(e){const r=document.createRange();r.selectNodeContents($("upCurl"));const sel=getSelection();sel.removeAllRanges();sel.addRange(r);$("upCopy").textContent="Selected: copy it";}setTimeout(()=>$("upCopy").textContent="Copy curl",2000);};
+const SAMPLE_BOARD=(()=>{const cat=(n,name,vals)=>({name,clues:vals.map(v=>[v,"Sample clue "+name+" for $"+v,"What is sample answer "+v+"?"])});
+  const cats=(n,vals)=>Array.from({length:6},(_,i)=>cat(n,"Category "+(i+1),vals));
+  return {name:"Example Trivia Night",jeopardy:cats(1,[200,400,600,800,1000]),double:cats(2,[400,800,1200,1600,2000]),final:[{name:"Final Category",clues:[[0,"Sample Final Jeopardy clue","What is the sample Final answer?"]]}]};})();
+$("upSample").onclick=()=>{const blob=new Blob([JSON.stringify(SAMPLE_BOARD,null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="jeopardy-sample-board.json";document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1000);upMsg("Sample board downloaded. Edit it, then upload it here.","ok");};
+function upMsg(t,kind){const m=$("upMsg");m.textContent=t;m.className="err"+(kind==="ok"?" ok":"");}
+let upFileText=null, upFileName="";
+$("upFile").onchange=async()=>{const f=$("upFile").files&&$("upFile").files[0];upFileText=null;upFileName="";
+  if(!f)return;
+  if(f.size>6*1024*1024){upMsg("That file is "+(f.size/1048576).toFixed(1)+" MB. The limit is 6 MB.");$("upFile").value="";return;}
+  try{upFileText=await f.text();upFileName=f.name;$("upJson").value="";upMsg("Loaded "+f.name+". Tap \"Load custom game\".","ok");}catch(e){upMsg("Could not read that file: "+e.message);}
+};
+$("upJson").addEventListener("input",()=>{if($("upJson").value.trim()&&upFileText!==null){upFileText=null;upFileName="";$("upFile").value="";}});
+$("upLoad").onclick=async()=>{
+  const p=$("uploadPanel"); if(p.classList.contains("busy"))return;
+  const pasted=$("upJson").value.trim();
+  const text=pasted||upFileText;
+  if(!text||!text.trim()){upMsg("Choose a .json file or paste board JSON first.");return;}
+  let board;
+  try{board=JSON.parse(text);}catch(e){upMsg("That isn't valid JSON"+(pasted?"":" in "+upFileName)+": "+e.message);return;}
+  if(!board||typeof board!=="object"||Array.isArray(board)){upMsg("The board must be a JSON object with jeopardy, double and final rounds.");return;}
+  p.classList.add("busy"); upMsg("Creating your game…","ok");
+  try{
+    const r=await fetch("/api/games",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(board)});
+    let j={}; try{j=await r.json();}catch(e){}
+    if(!r.ok||!j.code){
+      const errs=Array.isArray(j.errors)?j.errors:[];
+      upMsg("Couldn't create the game"+(j.error?": "+j.error:" ("+r.status+")")+(errs.length?"\n• "+errs.slice(0,12).join("\n• ")+(errs.length>12?"\n… and "+(errs.length-12)+" more":""):""));
+      p.classList.remove("busy"); return;
+    }
+    upMsg("Created room "+j.code+". Opening moderator…","ok"); location.href="/mod/"+j.code;
+  }catch(e){upMsg("Couldn't reach the server: "+e.message);p.classList.remove("busy");}
+};
 let leaveArmed=null;
 $("leave").onclick=()=>{
   if(!leaveArmed){ const b=$("leave"), t=b.textContent; b.textContent="Tap again to confirm leaving"; leaveArmed=setTimeout(()=>{leaveArmed=null;b.textContent=t;},4000); return; }
